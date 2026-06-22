@@ -64,6 +64,7 @@ const DOWNLOAD_STATUS_URL = `${COMPANION_BASE}/download-status`;
 const INSTALL_ADVANCED_URL = `${COMPANION_BASE}/install-advanced`;
 const INSTALL_STATUS_URL = `${COMPANION_BASE}/install-status`;
 const SET_HF_TOKEN_URL = `${COMPANION_BASE}/set-hf-token`;
+const ALIGN_URL = `${COMPANION_BASE}/align`;
 
 // Gelişmiş kurulum rehberindeki resmi bağlantılar (tarayıcıda açılır).
 const HF_JOIN_URL = "https://huggingface.co/join";
@@ -657,6 +658,7 @@ function buildParagraphs(transcript) {
       text,
       words: words, // düşük-güven vurgusu için kelime düzeyli veri
       edited: !!seg._edited,
+      realigning: !!seg._realigning, // wav2vec2 ile yeniden hizalanıyor (gösterge)
     });
   }
   return rows;
@@ -798,6 +800,9 @@ function buildTranscriptView(paragraphs) {
       seekToSeconds(p.start);
     });
     meta.appendChild(timeEl);
+    if (p.realigning) {
+      meta.appendChild(el("span", "tr-realign pw-pulse", "⏳ zamanlar hassaslaştırılıyor…"));
+    }
 
     const actions = el("div", "tr-actions");
     if ((p.words || []).length >= 2) {
@@ -925,6 +930,13 @@ function saveRowEdit(segIndex, newText) {
   seg.words = regenerateSegmentWords(seg, newText);
   seg._edited = true;
 
+  // wav2vec2 kuruluysa: düzenlenen satırı arka planda YENİDEN HİZALA. regenerateSegmentWords
+  // zamanı eşit dağıtır (kaba); realignSegment akustik-hassas zamanları yazar. Önce işareti
+  // koy ki caller'ın render'ında "hassaslaştırılıyor…" göstergesi görünsün.
+  if (state.alignmentAvailable) {
+    seg._realigning = true;
+  }
+
   // Görünüm verisini tazele.
   state.paragraphs = buildParagraphs(state.transcript);
   // Caption listesini de (yedek görünüm) güncel tut.
@@ -934,6 +946,109 @@ function saveRowEdit(segIndex, newText) {
   persistTranscriptFiles().catch(() => {
     /* yazma hatası sessiz; setOutput ile bildirilir */
   });
+
+  if (seg._realigning) {
+    realignSegment(segIndex); // async; bitince hassas zamanları yazıp yeniden çizer
+  }
+}
+
+/**
+ * Düzenlenen bir segmenti wav2vec2 ile YENİDEN HİZALAR — yalnız o segmentin ses penceresini
+ * (start/duration ± kenar payı) kırpıp hizalar (yerel, hızlı). Kelime/segment zamanlarını
+ * akustik-hassas değerlerle değiştirir. Hizalama yoksa/başarısızsa kaba zamanlar korunur.
+ */
+async function realignSegment(segIndex) {
+  const segs = state.transcript && state.transcript.segments;
+  if (!segs || !segs[segIndex]) {
+    return;
+  }
+  const seg = segs[segIndex];
+  const words = seg.words || [];
+  if (!words.length || !state.alignmentAvailable) {
+    seg._realigning = false;
+    return;
+  }
+  const margin = 0.3;
+  const segStart = typeof seg.start === "number" ? seg.start : words[0].start || 0;
+  const segEnd = segStart + (typeof seg.duration === "number" ? seg.duration : 0);
+  const winStart = Math.max(0, segStart - margin);
+  const winEnd = segEnd + margin;
+
+  let aligned = null;
+  try {
+    const res = await fetch(ALIGN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        audioPath: AUDIO_OUT_PATH,
+        words: words.map((w) => w.text || ""),
+        start: winStart,
+        end: winEnd,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || `HTTP ${res.status}`);
+    }
+    aligned = Array.isArray(data.aligned) ? data.aligned : null;
+  } catch (err) {
+    seg._realigning = false;
+    setOutput(`Yeniden hizalama atlandı (kaba zamanlar korundu): ${describeError(err)}`, "warn");
+    state.paragraphs = buildParagraphs(state.transcript);
+    renderResults();
+    return;
+  }
+
+  if (aligned && aligned.length === words.length) {
+    fillNullTimings(aligned);
+    const r3 = (n) => Math.round(n * 1000) / 1000;
+    for (let i = 0; i < words.length; i += 1) {
+      const a = aligned[i];
+      if (a && typeof a.start === "number" && typeof a.end === "number") {
+        words[i].start = r3(a.start);
+        words[i].duration = r3(Math.max(0, a.end - a.start));
+      }
+    }
+    const last = words[words.length - 1];
+    seg.start = r3(words[0].start);
+    seg.duration = r3(Math.max(0, last.start + last.duration - words[0].start));
+    setOutput("Zamanlar hassaslaştırıldı (wav2vec2).", "info");
+  } else {
+    setOutput("Yeniden hizalama: sonuç uyuşmadı (kaba zamanlar korundu).", "warn");
+  }
+
+  seg._realigning = false;
+  state.paragraphs = buildParagraphs(state.transcript);
+  state.captions = buildCaptionsFromTranscript(state.transcript);
+  renderResults();
+  persistTranscriptFiles().catch(() => {});
+}
+
+/** aligned[] içindeki null start/end'leri komşu kelimelerden interpolasyonla doldurur (yerinde). */
+function fillNullTimings(aligned) {
+  const n = aligned.length;
+  for (let i = 0; i < n; i += 1) {
+    const a = aligned[i];
+    if (!a || a.start == null || a.end == null) {
+      let prevEnd = null;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        if (aligned[j] && aligned[j].end != null) {
+          prevEnd = aligned[j].end;
+          break;
+        }
+      }
+      let nextStart = null;
+      for (let j = i + 1; j < n; j += 1) {
+        if (aligned[j] && aligned[j].start != null) {
+          nextStart = aligned[j].start;
+          break;
+        }
+      }
+      const s = prevEnd != null ? prevEnd : nextStart != null ? nextStart : 0;
+      const e = nextStart != null ? nextStart : s;
+      aligned[i] = { start: s, end: Math.max(e, s) };
+    }
+  }
 }
 
 /** Yeni metni kelimelere böler, zamanı segment aralığına eşit dağıtır (Adobe-spec uyumlu). */

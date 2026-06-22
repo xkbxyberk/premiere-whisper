@@ -958,6 +958,13 @@ sp-picker {
   color: var(--text-2);
   max-width: 320px;
 }
+
+/* Düzenlenen satır wav2vec2 ile yeniden hizalanırken göstergesi */
+.tr-realign {
+  margin-left: 8px;
+  font-size: 10px;
+  color: var(--accent);
+}
 /* Field-row'daki model indir ikon butonu (Yenile ile picker arasında) */
 .field-row .icon-btn {
   flex: 0 0 auto;

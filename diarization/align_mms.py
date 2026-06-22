@@ -44,6 +44,8 @@ def main():
 
     wav_path = req.get("wav")
     in_words = req.get("words") or []
+    win_start = req.get("start")  # opsiyonel: yalnız [start,end] ses penceresini hizala
+    win_end = req.get("end")
     if not wav_path or not in_words:
         print(json.dumps({"ok": False, "error": "eksik 'wav' veya 'words'"}))
         return 1
@@ -71,6 +73,17 @@ def main():
         if sr != bundle.sample_rate:
             wav = torchaudio.functional.resample(wav, sr, bundle.sample_rate)
 
+        # Opsiyonel ses penceresi: yalnız [start,end] aralığını kırpıp hizala (yerel, hızlı).
+        # Çıktı zamanları mutlak kalsın diye 'offset' eklenir.
+        offset = 0.0
+        if isinstance(win_start, (int, float)) and isinstance(win_end, (int, float)) and win_end > win_start:
+            sr_b = bundle.sample_rate
+            a = max(0, int(win_start * sr_b))
+            b = min(wav.size(1), int(win_end * sr_b))
+            if b > a:
+                wav = wav[:, a:b]
+                offset = a / sr_b
+
         model = bundle.get_model()
         tokenizer = bundle.get_tokenizer()
         aligner = bundle.get_aligner()
@@ -86,8 +99,8 @@ def main():
     # Çıktıyı girdiyle aynı uzunlukta kur; hizalanamayanlar null.
     out = [{"start": None, "end": None} for _ in in_words]
     for span, idx in zip(token_spans, align_idx):
-        start = round(span[0].start * ratio, 3)
-        end = round(span[-1].end * ratio, 3)
+        start = round(span[0].start * ratio + offset, 3)
+        end = round(span[-1].end * ratio + offset, 3)
         out[idx] = {"start": start, "end": max(end, start)}
 
     print(json.dumps({"ok": True, "words": out}))

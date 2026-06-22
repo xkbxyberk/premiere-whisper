@@ -317,6 +317,28 @@ def set_hf_token(token):
     return 200, {"ok": True}
 
 
+def align_words(params):
+    """Verilen kelimeleri (opsiyonel [start,end] ses penceresinde) wav2vec2 ile hizalar —
+    bir transcript satırı DÜZENLENDİKTEN sonra zamanlarını hassaslaştırmak için.
+    Dönüş: {ok, aligned: [{start,end}|{null,null}, ...]} (girdiyle aynı sırada)."""
+    audio = params.get("audioPath")
+    if not audio:
+        return 400, {"ok": False, "error": "audioPath gerekli"}
+    audio = os.path.expanduser(audio)
+    if not os.path.isfile(audio):
+        return 400, {"ok": False, "error": f"ses dosyası yok: {audio}"}
+    words = params.get("words") or []
+    if not words:
+        return 400, {"ok": False, "error": "words boş"}
+    ok_a, reason = alignment_status()
+    if not ok_a:
+        return 400, {"ok": False, "error": f"hizalama kullanılamıyor: {reason}"}
+    aligned, err = run_alignment(audio, [str(w) for w in words], params.get("start"), params.get("end"))
+    if err:
+        return 500, {"ok": False, "error": err}
+    return 200, {"ok": True, "aligned": aligned}
+
+
 # ----------------------------------------------------------------------------
 # whisper full JSON (-ojf) -> Adobe Transcript spec JSON dönüştürücü
 # ----------------------------------------------------------------------------
@@ -591,16 +613,21 @@ def alignment_status():
     return True, "hazır"
 
 
-def run_alignment(wav_path, words):
+def run_alignment(wav_path, words, win_start=None, win_end=None):
     """
     align_mms.py'yi (izole venv) çağırır; her kelime için {start,end} döndürür.
+    win_start/win_end verilirse YALNIZ o ses penceresini hizalar (yerel, hızlı; düzenleme sonrası).
     Dönüş: (aligned_list_or_None, error_or_None). aligned_list girdiyle AYNI uzunlukta;
     hizalanamayan kelimeler için {"start": None, "end": None}.
     """
     req_path = OUTPUT_BASE + "_align_in.json"
+    payload = {"wav": wav_path, "words": words}
+    if isinstance(win_start, (int, float)) and isinstance(win_end, (int, float)):
+        payload["start"] = win_start
+        payload["end"] = win_end
     try:
         with open(req_path, "w", encoding="utf-8") as fh:
-            json.dump({"wav": wav_path, "words": words}, fh, ensure_ascii=False)
+            json.dump(payload, fh, ensure_ascii=False)
     except OSError as exc:
         return None, f"hizalama girdisi yazılamadı: {exc}"
     try:
@@ -981,6 +1008,22 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": f"Geçersiz JSON: {exc}"})
                 return
             status, payload = start_model_download(params.get("name"))
+            self._send_json(status, payload)
+            return
+
+        # Düzenleme sonrası bir segmenti wav2vec2 ile yeniden hizala (yerel pencere).
+        if path == "/align":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except (TypeError, ValueError):
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            try:
+                params = json.loads(raw.decode("utf-8")) if raw else {}
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"Geçersiz JSON: {exc}"})
+                return
+            status, payload = align_words(params)
             self._send_json(status, payload)
             return
 

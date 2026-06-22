@@ -116,8 +116,16 @@ A) Panel /health yol-uyumu + `/download-model` endpoint → B) bundle script (py
       (baseDir/tempDir/modelsDir/presetDir) bildiriyor; panel `applyCompanionPaths()` ile
       okuyup sabit `~/PremiereWhisper`'ı bıraktı (dev'de varsayılan korunur); companion
       başlangıçta `temp/` oluşturuyor. JS+Python söz dizimi doğrulandı.
-- [ ] A.2 — `/download-model` endpoint + panelde "Model indir" ilerlemesi.
-- [ ] B/C/D/E.
+- [x] **B+C — Companion `.pkg` kurucusu (2026-06-22):** `installer/` altında
+      `fetch_deps.sh` (python-build-standalone 3.12 + bizenlabs whisper-cli arm64+Metal,
+      kendine yeten) + `build_pkg.sh` + per-user `distribution.xml` (currentUserHome,
+      arm64) + LaunchAgent plist + postinstall (quarantine/izin/launchctl). Üretim:
+      `PremiereWhisper-Companion.pkg` (25MB). Motor zinciri (bundled python→server.py→
+      whisper-cli) staged payload'dan doğrulandı. Launcher bundled Python'u tercih ediyor.
+- [ ] A.2 — `/download-model` endpoint + panelde "Model indir" ilerlemesi (test için şimdilik model elle kopyalanır).
+- [ ] D — panelden "Gelişmiş özellikleri kur" (torch/pyannote on-demand).
+- [ ] E — README + GitHub Release (.ccx + .pkg).
+- [ ] **Test handoff:** kullanıcı UDT ile `.ccx` paketler, `.pkg`'ı kurar, model kopyalar, Premiere'de dener.
 
 ### Launcher kararı (uygulama notu)
 Kurulum `.pkg` + Application Support olduğundan: companion **LaunchAgent** ile oturum

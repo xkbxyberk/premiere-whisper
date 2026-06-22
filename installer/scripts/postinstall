@@ -1,0 +1,25 @@
+#!/bin/bash
+# =============================================================================
+# Premiere Whisper Companion — postinstall
+# Home-domain (per-user) kurulumda script kullanıcı olarak çalışır; $HOME doğru.
+# =============================================================================
+BASE="$HOME/Library/Application Support/PremiereWhisper"
+PLIST="$HOME/Library/LaunchAgents/com.premierewhisper.companion.plist"
+
+# 1) Karantinayı kaldır — indirilen binary'ler (python, whisper-cli) Gatekeeper'a
+#    takılmasın. İmzasız MVP için kritik.
+/usr/bin/xattr -dr com.apple.quarantine "$BASE" 2>/dev/null || true
+
+# 2) Çalıştırma izinleri (cp bazı bitleri düşürebilir).
+chmod +x "$BASE/bin/whisper-cli" 2>/dev/null || true
+chmod +x "$BASE/StartCompanion.app/Contents/MacOS/start" 2>/dev/null || true
+chmod -R +x "$BASE/python/bin" 2>/dev/null || true
+
+# 3) LaunchAgent'ı yükle: HEMEN başlat + her oturum açılışında. Best-effort —
+#    başarısız olsa bile bir sonraki oturumda RunAtLoad ile başlar.
+UID_NUM="$(id -u)"
+/bin/launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null || true
+/bin/launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>/dev/null \
+  || /bin/launchctl load -w "$PLIST" 2>/dev/null || true
+
+exit 0

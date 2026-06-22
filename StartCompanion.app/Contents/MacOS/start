@@ -14,12 +14,17 @@ APP_MACOS="$(dirname "$SELF")"                              # .../Contents/MacOS
 BASE="$(dirname "$(dirname "$(dirname "$APP_MACOS")")")"    # 3 üst → <BASE>
 SERVER="$BASE/companion/server.py"
 
-# Uyumlu python3 bul (server.py YALNIZ stdlib kullanır; herhangi bir python3 yeterli).
-# Sürümü sabitlemeden Python.framework'ün EN YÜKSEK sürümünü dener, sonra fallback'ler.
-PY=""
-for p in /Library/Frameworks/Python.framework/Versions/*/bin/python3; do
-  [ -x "$p" ] && PY="$p"
-done
+# Python seçimi (server.py YALNIZ stdlib kullanır; herhangi bir python3 yeterli).
+# 1) ÖNCE paketle gelen taşınabilir Python (kurucu kurulumu: <BASE>/python/bin/python3).
+#    Kurucuyla gelince hiç sistem Python'una bağımlı olmayız.
+PY="$BASE/python/bin/python3"
+# 2) Yoksa (geliştirme) sisteme düş: Python.framework'ün en yüksek sürümü, sonra PATH/Homebrew.
+if [ ! -x "$PY" ]; then
+  PY=""
+  for p in /Library/Frameworks/Python.framework/Versions/*/bin/python3; do
+    [ -x "$p" ] && PY="$p"
+  done
+fi
 [ -x "$PY" ] || PY="$(command -v python3 2>/dev/null)"
 [ -x "$PY" ] || PY="/opt/homebrew/bin/python3"
 [ -x "$PY" ] || PY="/usr/local/bin/python3"

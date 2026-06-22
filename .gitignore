@@ -25,6 +25,9 @@ temp/*
 # --- Paketlenmiş eklenti çıktısı ---
 *.ccx
 
+# --- Kurucu ara çıktıları (indirilen binary'ler + staging + .pkg) ---
+installer/.build/
+
 # --- Yerel editör/araç ayarları (kişiye özel) ---
 .claude/settings.local.json
 

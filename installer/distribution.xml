@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Premiere Whisper — Companion</title>
+
+    <!-- SADECE kullanıcının ev dizinine kur (yönetici parolası gerekmez). Dosyalar
+         ~/Library/Application Support/PremiereWhisper ve ~/Library/LaunchAgents altına iner. -->
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+
+    <!-- Yalnız Apple Silicon (arm64) — Faz 1 kararı. -->
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+
+    <welcome language="tr" mime-type="text/plain"><![CDATA[Premiere Whisper transkripsiyon motoru (companion) kuruluyor.
+
+Bu paket yalnızca SİZİN kullanıcı hesabınıza kurulur; yönetici parolası gerekmez.
+Python veya başka bir şey kurmanıza gerek yoktur — her şey pakete dahildir.]]></welcome>
+
+    <conclusion language="tr" mime-type="text/plain"><![CDATA[Kuruldu.
+
+Premiere Pro'da Premiere Whisper panelini açın; motor oturum açılışında otomatik
+başlar. İlk transkripsiyon için bir model gerekir (panel sizi yönlendirir).]]></conclusion>
+
+    <pkg-ref id="com.premierewhisper.companion"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="com.premierewhisper.companion"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="com.premierewhisper.companion" visible="false">
+        <pkg-ref id="com.premierewhisper.companion"/>
+    </choice>
+    <pkg-ref id="com.premierewhisper.companion" version="__VERSION__" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>

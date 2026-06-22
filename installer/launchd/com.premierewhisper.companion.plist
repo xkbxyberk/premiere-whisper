@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.premierewhisper.companion</string>
+
+    <!-- $HOME, kullanıcı LaunchAgent ortamında ayarlıdır; launcher kendi konumundan
+         BASE'i türetip paketle gelen Python ile server.py'yi başlatır. Mutlak yol
+         gömmeye gerek yok → her kullanıcıda çalışır. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>exec "$HOME/Library/Application Support/PremiereWhisper/StartCompanion.app/Contents/MacOS/start"</string>
+    </array>
+
+    <!-- Oturum açılışında başlat. Temiz /shutdown'da diriltme YOK (panel Durdur'a
+         saygı); çökerse kullanıcı panelden Başlat'a basar. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>ProcessType</key>
+    <string>Adaptive</string>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/premierewhisper-companion.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/premierewhisper-companion.log</string>
+</dict>
+</plist>

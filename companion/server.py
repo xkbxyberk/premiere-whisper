@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -147,6 +148,84 @@ def list_models():
     except OSError:
         # models klasörü yoksa boş liste döndür (servis yine de ayakta kalsın).
         return []
+
+
+# ----------------------------------------------------------------------------
+# Model indirme (panel "Model indir" → arka planda HuggingFace'ten çeker)
+# ----------------------------------------------------------------------------
+# İndirilebilir ggml whisper modelleri (MIT — redistribute serbest). İlk kurulumda
+# panel bunlardan birini seçtirip indirir; sonrası tamamen çevrimdışı çalışır.
+MODEL_CATALOG = [
+    {
+        "name": "ggml-large-v3-turbo.bin",
+        "label": "Large v3 Turbo — önerilen (hızlı, ~1.5 GB)",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
+    },
+    {
+        "name": "ggml-large-v3.bin",
+        "label": "Large v3 — en yüksek doğruluk (~2.9 GB)",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+    },
+]
+
+_dl_lock = threading.Lock()
+_dl_state = {"active": False, "name": None, "received": 0, "total": 0, "done": False, "error": None}
+
+
+def _download_model_worker(name, url):
+    """Modeli .part dosyasına stream eder, bitince yerine taşır; ilerlemeyi _dl_state'e yazar."""
+    dest = os.path.join(MODELS_DIR, name)
+    part = dest + ".part"
+    try:
+        os.makedirs(MODELS_DIR, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "PremiereWhisper"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            total = int(resp.headers.get("Content-Length", 0) or 0)
+            with _dl_lock:
+                _dl_state["total"] = total
+            received = 0
+            with open(part, "wb") as fh:
+                while True:
+                    chunk = resp.read(262144)  # 256 KB
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    received += len(chunk)
+                    with _dl_lock:
+                        _dl_state["received"] = received
+        os.replace(part, dest)  # atomik: yarım dosya asla "model" sayılmaz
+        with _dl_lock:
+            _dl_state.update({"active": False, "done": True, "received": received})
+    except Exception as exc:
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except OSError:
+            pass
+        with _dl_lock:
+            _dl_state.update({"active": False, "error": str(exc)})
+
+
+def start_model_download(name):
+    """İndirmeyi başlatır. Zaten varsa already=True; bir indirme sürüyorsa 409 döner."""
+    entry = next((m for m in MODEL_CATALOG if m.get("name") == name), None)
+    if not entry:
+        return 400, {"ok": False, "error": f"Bilinmeyen model: {name}"}
+    if os.path.isfile(os.path.join(MODELS_DIR, name)):
+        return 200, {"ok": True, "already": True, "name": name}
+    with _dl_lock:
+        if _dl_state["active"]:
+            return 409, {"ok": False, "error": "Zaten bir indirme sürüyor.", "name": _dl_state["name"]}
+        _dl_state.update({"active": True, "name": name, "received": 0, "total": 0, "done": False, "error": None})
+    threading.Thread(target=_download_model_worker, args=(name, entry["url"]), daemon=True).start()
+    return 202, {"ok": True, "name": name}
+
+
+def download_status():
+    with _dl_lock:
+        s = dict(_dl_state)
+    s["pct"] = int(s["received"] * 100 / s["total"]) if s.get("total") else 0
+    return s
 
 
 # ----------------------------------------------------------------------------
@@ -759,12 +838,17 @@ class CompanionHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/health":
+        route = self.path.split("?")[0]
+        if route == "/download-status":
+            self._send_json(200, download_status())
+            return
+        if route == "/health":
             diar_ok, diar_reason = diarization_status()
             align_ok, align_reason = alignment_status()
             self._send_json(200, {
                 "status": "ok",
                 "models": list_models(),
+                "catalog": MODEL_CATALOG,          # panelde "Model indir" için seçenekler
                 "whisper": WHISPER_BIN or "(bulunamadı)",
                 "diarization": {"available": diar_ok, "reason": diar_reason},
                 "alignment": {"available": align_ok, "reason": align_reason},
@@ -790,6 +874,22 @@ class CompanionHandler(BaseHTTPRequestHandler):
         if path == "/shutdown":
             self._send_json(200, {"ok": True, "message": "Companion kapanıyor."})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        # Model indirme: arka planda başlatır, hemen döner. İlerleme /download-status'tan.
+        if path == "/download-model":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except (TypeError, ValueError):
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            try:
+                params = json.loads(raw.decode("utf-8")) if raw else {}
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"Geçersiz JSON: {exc}"})
+                return
+            status, payload = start_model_download(params.get("name"))
+            self._send_json(status, payload)
             return
 
         if path != "/transcribe":

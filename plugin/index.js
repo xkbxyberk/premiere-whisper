@@ -59,6 +59,8 @@ const COMPANION_BASE = "http://localhost:8765";
 const HEALTH_URL = `${COMPANION_BASE}/health`;
 const TRANSCRIBE_URL = `${COMPANION_BASE}/transcribe`;
 const SHUTDOWN_URL = `${COMPANION_BASE}/shutdown`;
+const DOWNLOAD_MODEL_URL = `${COMPANION_BASE}/download-model`;
+const DOWNLOAD_STATUS_URL = `${COMPANION_BASE}/download-status`;
 
 // Görünmez başlatıcı app (shell.openPath ile açılır; argüman geçilemediği için
 // python3 ve server.py yolları app içine gömülü).
@@ -110,6 +112,7 @@ const ICON_CAPTIONS =
 // Basit uygulama durumu.
 const state = {
   models: [],
+  modelCatalog: [], // /health'ten gelen indirilebilir modeller (boşsa indirme arayüzü yok)
   selectedModel: null,
   selectedLanguage: "auto",
   busy: false,
@@ -2132,7 +2135,11 @@ function renderResults() {
     return;
   }
 
-  // 3) Hiç veri yok.
+  // 3) Hiç veri yok. Model de yoksa → "Model indir" arayüzü (manuel kopyalama gerekmez).
+  if (!state.models.length && Array.isArray(state.modelCatalog) && state.modelCatalog.length) {
+    showModelDownloadPrompt();
+    return;
+  }
   showEmptyState();
 }
 
@@ -2333,18 +2340,159 @@ async function refreshModels() {
     applyCompanionPaths(data.paths); // GERÇEK kurulum yollarını companion'dan al (sabit ~/PremiereWhisper yerine)
     updateDiarizeUI(data.diarization || {}); // "Konuşmacıları ayır" anahtarını ayarla
     updateTimingDefault(data.alignment || {}); // wav2vec2 kuruluysa varsayılanı ona çek
+    state.modelCatalog = Array.isArray(data.catalog) ? data.catalog : [];
     const models = Array.isArray(data.models) ? data.models : [];
     populateModelPicker(models);
     if (!models.length) {
-      setCompanionStatus("Model bulunamadı", "warn", "models/ klasörü boş olabilir");
+      if (state.modelCatalog.length) {
+        setCompanionStatus("Model gerekli", "warn", "Aşağıdan tek tıkla indirin");
+        setOutput("Başlamak için bir model indirin (aşağıda).", "info");
+      } else {
+        setCompanionStatus("Model bulunamadı", "warn", "models/ klasörü boş olabilir");
+      }
     } else {
       const detail = `${models.length} model${data.whisper ? ` · whisper: ${data.whisper}` : ""}`;
       setCompanionStatus("Hazır", "ok", detail);
       setOutput("Hazır. Bir sekans seçip Transkribe Et'e basın.", "info");
     }
+    // Sonuç alanını güncelle: model yoksa indirme arayüzü, varsa boş/transkript durumu.
+    if (!state.paragraphs.length && !state.captions.length) {
+      renderResults();
+    }
   } catch (domErr) {
     setCompanionStatus("Sorun oluştu", "error", "Arayüz doldurulamadı");
     setOutput(`Model listesi panele yazılamadı (DOM hatası): ${describeError(domErr)}`, "error");
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Model indirme arayüzü (model yokken #results içinde gösterilir)
+ * ------------------------------------------------------------------ */
+
+/** Model yokken: indirilebilir modelleri + (gizli) ilerleme çubuğunu çizer. */
+function showModelDownloadPrompt() {
+  const results = clearResults();
+  if (!results) return;
+  const wrap = el("div", "state state-empty model-dl");
+
+  const icon = el("div", "state-icon");
+  icon.innerHTML = ICON_CAPTIONS;
+  wrap.appendChild(icon);
+
+  wrap.appendChild(el("div", "state-title", "Başlamak için bir model indirin"));
+  wrap.appendChild(
+    el(
+      "div",
+      "state-hint",
+      "Transkripsiyon için bir Whisper modeli gerekir. İndirme tek seferliktir; sonrası tamamen çevrimdışı çalışır."
+    )
+  );
+
+  const list = el("div", "model-dl-list");
+  const catalog = Array.isArray(state.modelCatalog) ? state.modelCatalog : [];
+  for (const m of catalog) {
+    if (!m || !m.name || state.models.includes(m.name)) continue;
+    const row = el("div", "model-dl-row");
+    row.appendChild(el("div", "model-dl-label", m.label || m.name));
+    const btn = document.createElement("sp-button");
+    btn.setAttribute("variant", "primary");
+    btn.setAttribute("size", "s");
+    btn.className = "model-dl-btn";
+    btn.textContent = "İndir";
+    btn.addEventListener("click", () => startModelDownload(m.name));
+    row.appendChild(btn);
+    list.appendChild(row);
+  }
+  wrap.appendChild(list);
+
+  const prog = el("div", "model-dl-progress is-hidden");
+  const bar = el("div", "model-dl-bar");
+  bar.appendChild(el("div", "model-dl-fill"));
+  prog.appendChild(bar);
+  prog.appendChild(el("div", "model-dl-pct", "İndiriliyor…"));
+  wrap.appendChild(prog);
+
+  results.appendChild(wrap);
+}
+
+/** İlerleme alanını gösterir + indirme butonlarını kilitler. */
+function setDownloadUiBusy() {
+  const wrap = document.querySelector("#results .model-dl");
+  if (!wrap) return;
+  wrap.querySelectorAll("sp-button").forEach((b) => b.setAttribute("disabled", ""));
+  const prog = wrap.querySelector(".model-dl-progress");
+  if (prog) prog.classList.remove("is-hidden");
+}
+
+/** POST /download-model → sonra ilerlemeyi yoklamaya başlar. */
+async function startModelDownload(name) {
+  setDownloadUiBusy();
+  setOutput(`Model indiriliyor: ${name}`, "info");
+  try {
+    const res = await fetch(DOWNLOAD_MODEL_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data && data.already) {
+      await refreshModels();
+      return;
+    }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || `HTTP ${res.status}`);
+    }
+  } catch (err) {
+    setOutput(`İndirme başlatılamadı: ${describeError(err)}`, "error");
+    showModelDownloadPrompt(); // butonları yeniden aktif et
+    return;
+  }
+  pollDownloadStatus();
+}
+
+/** GET /download-status'u periyodik yoklar; bar'ı günceller; bitince modelleri yeniler. */
+function pollDownloadStatus() {
+  let stopped = false;
+  const tick = async () => {
+    if (stopped) return;
+    let s;
+    try {
+      const res = await fetch(DOWNLOAD_STATUS_URL, { method: "GET" });
+      s = await res.json();
+    } catch (e) {
+      setTimeout(tick, 1500); // geçici ağ hatası — tekrar dene
+      return;
+    }
+    updateDownloadProgress(s);
+    if (s && s.error) {
+      stopped = true;
+      setOutput(`İndirme hatası: ${s.error}`, "error");
+      showModelDownloadPrompt();
+      return;
+    }
+    if (s && s.done) {
+      stopped = true;
+      setOutput("Model indirildi. Hazır.", "info");
+      await refreshModels();
+      return;
+    }
+    setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+/** İlerleme çubuğu + yüzde/MB metnini günceller. */
+function updateDownloadProgress(s) {
+  const wrap = document.querySelector("#results .model-dl");
+  if (!wrap || !s) return;
+  const fill = wrap.querySelector(".model-dl-fill");
+  const pctEl = wrap.querySelector(".model-dl-pct");
+  const pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
+  if (fill) fill.style.width = `${pct}%`;
+  if (pctEl) {
+    const mb = (b) => (b ? `${(b / (1024 * 1024)).toFixed(0)} MB` : "0 MB");
+    const sizeStr = s.total ? `${mb(s.received)} / ${mb(s.total)}` : mb(s.received);
+    pctEl.textContent = `İndiriliyor… %${pct} (${sizeStr})`;
   }
 }
 

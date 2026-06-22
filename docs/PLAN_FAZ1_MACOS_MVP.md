@@ -122,7 +122,12 @@ A) Panel /health yol-uyumu + `/download-model` endpoint → B) bundle script (py
       arm64) + LaunchAgent plist + postinstall (quarantine/izin/launchctl). Üretim:
       `PremiereWhisper-Companion.pkg` (25MB). Motor zinciri (bundled python→server.py→
       whisper-cli) staged payload'dan doğrulandı. Launcher bundled Python'u tercih ediyor.
-- [ ] A.2 — `/download-model` endpoint + panelde "Model indir" ilerlemesi (test için şimdilik model elle kopyalanır).
+- [x] **A.2 — Panelden otomatik model indirme (2026-06-22):** server'a `MODEL_CATALOG` +
+      `POST /download-model` + `GET /download-status` (stdlib urllib, arka plan thread,
+      `.part`→atomik taşıma); /health'e `catalog`. Panelde model yokken `#results`'ta
+      indirme arayüzü (model seçenekleri + ilerleme çubuğu, `showModelDownloadPrompt` +
+      poll). Endpoint'ler ve worker (streaming/ilerleme/atomik) canlı doğrulandı. Artık
+      ilk-kullanıcı modeli panelden tek tıkla indiriyor; manuel kopyalama gerekmez.
 - [ ] D — panelden "Gelişmiş özellikleri kur" (torch/pyannote on-demand).
 - [ ] E — README + GitHub Release (.ccx + .pkg).
 - [ ] **Test handoff:** kullanıcı UDT ile `.ccx` paketler, `.pkg`'ı kurar, model kopyalar, Premiere'de dener.

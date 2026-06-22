@@ -52,8 +52,8 @@ rm -rf ~/Library/Application\ Support/PremiereWhisper
 
 ## Notlar / yapılacaklar
 
-- **Modeller** pakete dahil DEĞİL (1.5–3 GB). MVP testinde mevcut modelini
-  `~/Library/Application Support/PremiereWhisper/models/` içine kopyala; ileride
-  panel ilk açılışta indirecek (A.2: `/download-model`).
+- **Modeller** pakete dahil DEĞİL (1.5–3 GB). İlk açılışta panel "Model indir"
+  arayüzünü gösterir ve seçilen modeli indirir (A.2 — `/download-model`). Manuel
+  kopyalama gerekmez.
 - **Gelişmiş** (torch/pyannote) henüz pakette yok; panelden on-demand kurulacak (D adımı).
 - **İmzalama** yok (MVP kararı); ilgi görünce notarization eklenecek.

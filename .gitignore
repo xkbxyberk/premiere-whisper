@@ -24,6 +24,7 @@ temp/*
 
 # --- Paketlenmiş eklenti çıktısı ---
 *.ccx
+*.pkg
 
 # --- Kurucu ara çıktıları (indirilen binary'ler + staging + .pkg) ---
 installer/.build/

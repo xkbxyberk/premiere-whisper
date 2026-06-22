@@ -38,12 +38,17 @@ function getHomeDir() {
   return "/Users/akbay";
 }
 
-const BASE_DIR = `${getHomeDir()}/PremiereWhisper`;
-const TEMP_DIR = `${BASE_DIR}/temp`;
-const AUDIO_OUT_PATH = `${TEMP_DIR}/sequence_audio.wav`;
-const TRANSCRIPT_SRT_PATH = `${TEMP_DIR}/transcript.srt`;
-const ADOBE_JSON_PATH = `${TEMP_DIR}/transcript_adobe.json`; // düzenleme sonrası buraya yazılır
-const PRESET_DIR = `${BASE_DIR}/presets`;
+// Yol değişkenleri: VARSAYILAN olarak ~/PremiereWhisper (geliştirme kurulumu).
+// Companion bağlanınca GERÇEK kurulum yollarını /health'ten bildirir ve
+// applyCompanionPaths() bunları günceller — böylece kurucu konumu (örn.
+// ~/Library/Application Support/PremiereWhisper) panele SABİT kodlanmaz. Bu yüzden
+// `const` değil `let`.
+let BASE_DIR = `${getHomeDir()}/PremiereWhisper`;
+let TEMP_DIR = `${BASE_DIR}/temp`;
+let AUDIO_OUT_PATH = `${TEMP_DIR}/sequence_audio.wav`;
+let TRANSCRIPT_SRT_PATH = `${TEMP_DIR}/transcript.srt`;
+let ADOBE_JSON_PATH = `${TEMP_DIR}/transcript_adobe.json`; // düzenleme sonrası buraya yazılır
+let PRESET_DIR = `${BASE_DIR}/presets`;
 const SRT_PATH = `${BASE_DIR}/altyazi_turbo.srt`; // debug Buton B'nin test SRT'si
 
 // Companion servisi (yalnızca yerel makine, port 8765).
@@ -2268,6 +2273,22 @@ function populateModelPicker(models) {
  * GET /health çağırır; modelleri yükler. Hata olursa GERÇEK nedeni gösterir
  * (ağ / HTTP / JSON / DOM aşamalarını ayrı ayrı raporlar).
  */
+/**
+ * Companion /health'te bildirdiği GERÇEK kurulum yollarını panele uygular.
+ * Böylece panel ~/PremiereWhisper'a SABİT bağlı kalmaz; kurucu nereye kurarsa
+ * (örn. ~/Library/Application Support/PremiereWhisper) panel otomatik uyumlanır.
+ * Eski companion (paths döndürmeyen) ile de çalışır: varsayılanlar korunur.
+ */
+function applyCompanionPaths(p) {
+  if (!p || typeof p !== "object") return;
+  if (typeof p.baseDir === "string" && p.baseDir) BASE_DIR = p.baseDir;
+  TEMP_DIR = typeof p.tempDir === "string" && p.tempDir ? p.tempDir : `${BASE_DIR}/temp`;
+  AUDIO_OUT_PATH = `${TEMP_DIR}/sequence_audio.wav`;
+  TRANSCRIPT_SRT_PATH = `${TEMP_DIR}/transcript.srt`;
+  ADOBE_JSON_PATH = `${TEMP_DIR}/transcript_adobe.json`;
+  PRESET_DIR = typeof p.presetDir === "string" && p.presetDir ? p.presetDir : `${BASE_DIR}/presets`;
+}
+
 async function refreshModels() {
   setCompanionStatus("Bağlanıyor…", "info");
 
@@ -2309,6 +2330,7 @@ async function refreshModels() {
 
   try {
     setCompanionConnected(true); // buraya ulaştıysak companion yanıt veriyor
+    applyCompanionPaths(data.paths); // GERÇEK kurulum yollarını companion'dan al (sabit ~/PremiereWhisper yerine)
     updateDiarizeUI(data.diarization || {}); // "Konuşmacıları ayır" anahtarını ayarla
     updateTimingDefault(data.alignment || {}); // wav2vec2 kuruluysa varsayılanı ona çek
     const models = Array.isArray(data.models) ? data.models : [];

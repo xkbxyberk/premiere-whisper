@@ -768,6 +768,15 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 "whisper": WHISPER_BIN or "(bulunamadı)",
                 "diarization": {"available": diar_ok, "reason": diar_reason},
                 "alignment": {"available": align_ok, "reason": align_reason},
+                # Panelin SABİT yola ('~/PremiereWhisper') bağımlı kalmaması için companion
+                # kendi kurulum konumunu bildirir; panel bu yolları /health'ten okur. Böylece
+                # kurucu nereye kurarsa kursun (örn. ~/Library/Application Support/…) panel uyumlanır.
+                "paths": {
+                    "baseDir": BASE_DIR,
+                    "tempDir": TEMP_DIR,
+                    "modelsDir": MODELS_DIR,
+                    "presetDir": os.path.join(BASE_DIR, "presets"),
+                },
             })
         else:
             self._send_json(404, {"ok": False, "error": f"Bilinmeyen yol: {self.path}"})
@@ -814,6 +823,9 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
 
 def main():
+    # temp/ klasörünü baştan oluştur: panel, sesi (WAV) companion'a vermeden ÖNCE
+    # buraya yazar; yeni kurulum konumunda (Application Support) henüz var olmayabilir.
+    os.makedirs(TEMP_DIR, exist_ok=True)
     httpd = ThreadingHTTPServer((HOST, PORT), CompanionHandler)
     print("=" * 60)
     print(" Premiere Whisper companion servisi çalışıyor")

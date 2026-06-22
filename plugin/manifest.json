@@ -1,0 +1,74 @@
+{
+  "manifestVersion": 5,
+  "id": "com.premierewhisper.panel",
+  "name": "Premiere Whisper",
+  "version": "0.1.0",
+  "main": "index.html",
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess",
+    "network": {
+      "domains": "all"
+    },
+    "launchProcess": {
+      "schemes": ["file", "https", "http"],
+      "extensions": ["", "app", ".app"]
+    }
+  },
+  "host": [
+    {
+      "app": "premierepro",
+      "minVersion": "25.6.0"
+    }
+  ],
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "premiereWhisperPanel",
+      "label": {
+        "default": "Premiere Whisper"
+      },
+      "minimumSize": {
+        "width": 300,
+        "height": 340
+      },
+      "maximumSize": {
+        "width": 2000,
+        "height": 2000
+      },
+      "preferredDockedSize": {
+        "width": 340,
+        "height": 520
+      },
+      "preferredFloatingSize": {
+        "width": 425,
+        "height": 520
+      },
+      "icons": [
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/dark.png",
+          "scale": [1, 2],
+          "theme": ["darkest", "dark", "medium"]
+        },
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/light.png",
+          "scale": [1, 2],
+          "theme": ["lightest", "light"]
+        }
+      ]
+    }
+  ],
+  "icons": [
+    {
+      "width": 48,
+      "height": 48,
+      "path": "icons/plugin-icon.png",
+      "scale": [1, 2],
+      "theme": ["darkest", "dark", "medium", "lightest", "light", "all"],
+      "species": ["pluginList"]
+    }
+  ]
+}

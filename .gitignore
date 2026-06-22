@@ -1,0 +1,36 @@
+# ============================================================================
+# Premiere Whisper — sürüm kontrolüne GİRMEYECEKLER
+# ============================================================================
+
+# --- Modeller (çok büyük; ilk açılışta indirilir, repoya konmaz) ---
+models/
+*.bin
+
+# --- İzole Python ortamı (kurulumda oluşturulur; GB'larca) ---
+diarization/venv/
+**/venv/
+**/__pycache__/
+*.pyc
+
+# --- GİZLİ / kullanıcıya özel: HF token burada → ASLA commit edilmez ---
+diarization/config.json
+
+# --- Paket-içi ikililer (kurucu doldurur; repoda tutulmaz) ---
+bin/
+
+# --- Geçici çıktılar (kullanıcı sesi/SRT/JSON) ---
+temp/*
+!temp/.gitkeep
+
+# --- Paketlenmiş eklenti çıktısı ---
+*.ccx
+
+# --- Yerel editör/araç ayarları (kişiye özel) ---
+.claude/settings.local.json
+
+# --- Örnek/medya artıkları ---
+.DS_Store
+**/.DS_Store
+SES_DOSYAN.mp4
+test.wav
+altyazi_turbo.srt

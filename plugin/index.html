@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Sekmeler: Transcript | Captions (native Text paneli gibi — <button> UXP'de
+           gri yuvarlak çizildiği için <div> kullanıyoruz). Panel sekmesi zaten
+           "Premiere Whisper" adını gösterdiği için ayrı bir başlık çubuğu YOK. -->
+      <div class="tabs">
+        <div class="tab is-active" id="tabTranscript" data-tab="transcript">Transcript</div>
+        <div class="tab" id="tabCaptions" data-tab="captions">Captions</div>
+      </div>
+
+      <!-- Araç çubuğu: arama + taşma menüsü (⋯) aynı satırda (native gibi) -->
+      <div class="toolbar">
+        <div class="search">
+          <svg class="search-icon" viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">
+            <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6" />
+            <line x1="12" y1="12" x2="16" y2="16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <input id="searchInput" class="search-input" type="text" placeholder="Altyazılarda ara" />
+        </div>
+        <!-- Taşma menüsü (⋯): dışa aktar / görünüm / arama seçenekleri. STROKE SVG'li <div>
+             (UXP <button> SVG'yi gri yuvarlakla örtüyor). -->
+        <div id="overflowButton" class="icon-btn" title="Daha fazla" aria-label="Daha fazla">
+          <svg class="icon-svg" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true">
+            <circle cx="4" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="9" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="14" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+          </svg>
+        </div>
+      </div>
+
+      <!-- Kontroller: model + transkribe (Spectrum bileşenleri). Dil seçici YOK —
+           modeller dili otomatik ve başarılı şekilde algılıyor. -->
+      <div class="controls">
+        <div class="field">
+          <label class="field-label" for="modelPicker">Model</label>
+          <div class="field-row">
+            <sp-picker id="modelPicker" size="m" placeholder="Companion bekleniyor…">
+              <sp-menu id="modelMenu" slot="options"></sp-menu>
+            </sp-picker>
+            <sp-button id="refreshButton" variant="secondary" size="m">Yenile</sp-button>
+          </div>
+        </div>
+
+        <sp-checkbox id="diarizeToggle" size="m">Konuşmacıları ayır</sp-checkbox>
+
+        <div class="field">
+          <label class="field-label" for="timingPicker">Kelime zamanlama (word-by-word için)</label>
+          <sp-picker id="timingPicker" size="m">
+            <sp-menu slot="options">
+              <sp-menu-item value="standard">Standart (en hızlı)</sp-menu-item>
+              <sp-menu-item value="dtw" selected>Hassas — DTW (~100–300ms)</sp-menu-item>
+              <sp-menu-item value="wav2vec2">En hassas — wav2vec2 (&lt;100ms)</sp-menu-item>
+            </sp-menu>
+          </sp-picker>
+        </div>
+
+        <sp-button id="transcribeButton" variant="cta" class="sp-block">Transkribe Et</sp-button>
+
+        <!-- Bağlantı durumu: renkli nokta + düz metin · buton her zaman görünür -->
+        <div class="companion-row">
+          <span id="companionStatus" class="status">● Bağlanıyor…</span>
+          <sp-button id="companionToggle" variant="secondary" size="s">▶ Başlat</sp-button>
+        </div>
+      </div>
+
+      <!-- Captions ayar çubuğu: yalnızca Captions sekmesinde görünür (Spectrum) -->
+      <div class="controls captions-bar is-hidden" id="captionsBar">
+        <!-- Mod seçimi: 3 mod, native segmented (sp-radio-group). "Transkripti koru"
+             artık ayrı checkbox değil, bir mod. -->
+        <div class="field">
+          <label class="field-label">Mod</label>
+          <sp-radio-group id="capModeGroup" name="capMode" selected="standard" class="seg-radio">
+            <sp-radio value="standard" checked>Standart</sp-radio>
+            <sp-radio value="keep">Transkripti koru</sp-radio>
+            <sp-radio value="wordbyword">Kelime kelime</sp-radio>
+          </sp-radio-group>
+        </div>
+
+        <!-- STANDART mod ayarları (Kelime kelime ve Transkripti koru'da gizlenir) -->
+        <div class="cap-settings" id="capSettingsGroup">
+          <div class="field">
+            <label class="field-label">Maks. uzunluk (karakter/satır) <span class="hint">7–72</span></label>
+            <div class="slider-row">
+              <sp-slider id="capMaxLenRange" min="7" max="72" step="1" value="42" variant="filled"></sp-slider>
+              <input id="capMaxLen" class="num-input num-box" type="text" value="42" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">Min. süre (saniye) <span class="hint">1.2–6.0</span></label>
+            <div class="slider-row">
+              <sp-slider id="capMinDurRange" min="1.2" max="6" step="0.1" value="3" variant="filled"></sp-slider>
+              <input id="capMinDur" class="num-input num-box" type="text" value="3.0" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">Caption'lar arası boşluk (kare) <span class="hint">0–10</span></label>
+            <div class="slider-row">
+              <sp-slider id="capGapRange" min="0" max="10" step="1" value="0" variant="filled"></sp-slider>
+              <input id="capGap" class="num-input num-box" type="text" value="0" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">Satır</label>
+            <sp-radio-group id="capLinesGroup" name="capLines" selected="2" class="seg-radio">
+              <sp-radio value="1">Tek satır</sp-radio>
+              <sp-radio value="2" checked>Çift satır</sp-radio>
+            </sp-radio-group>
+          </div>
+        </div>
+
+        <!-- KELİME KELİME (word-by-word) mod ayarları -->
+        <div class="cap-settings is-hidden" id="wordByWordGroup">
+          <div class="field">
+            <label class="field-label" for="wbwPerCue">Kelime / cue</label>
+            <sp-picker id="wbwPerCue" size="m">
+              <sp-menu slot="options">
+                <sp-menu-item value="1" selected>1 kelime</sp-menu-item>
+                <sp-menu-item value="2">2 kelime</sp-menu-item>
+                <sp-menu-item value="3">3 kelime</sp-menu-item>
+              </sp-menu>
+            </sp-picker>
+          </div>
+          <div class="field">
+            <label class="field-label" for="wbwFill">Boşluk modu</label>
+            <sp-picker id="wbwFill" size="m">
+              <sp-menu slot="options">
+                <sp-menu-item value="fill" selected>Doldur (sürekli, duraklamada boş)</sp-menu-item>
+                <sp-menu-item value="exact">Tam zamanlama (gerçek aralık)</sp-menu-item>
+              </sp-menu>
+            </sp-picker>
+          </div>
+          <div class="field">
+            <label class="field-label">Duraklama eşiği (saniye) <span class="hint">üstü = boş ekran · 0.1–1.0</span></label>
+            <div class="slider-row">
+              <sp-slider id="wbwPauseRange" min="0.1" max="1" step="0.05" value="0.3" variant="filled"></sp-slider>
+              <input id="wbwPause" class="num-input num-box" type="text" value="0.3" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label">Min. görünüm süresi (saniye) <span class="hint">0 = gerçek · 0–0.5</span></label>
+            <div class="slider-row">
+              <sp-slider id="wbwMinDisplayRange" min="0" max="0.5" step="0.05" value="0" variant="filled"></sp-slider>
+              <input id="wbwMinDisplay" class="num-input num-box" type="text" value="0" />
+            </div>
+          </div>
+        </div>
+
+        <sp-checkbox id="capSpeaker" size="m">Konuşmacı adını ekle (ör. "Konuşmacı 1: …")</sp-checkbox>
+
+        <sp-button id="createCaptionsButton" variant="cta" class="sp-block">Transkriptten Caption Oluştur</sp-button>
+        <sp-button id="exportCaptionsButton" variant="primary" class="sp-block">Projeye Aktar (.srt)</sp-button>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Sonuç alanı: caption listesi / boş durum / ilerleme / hata (JS doldurur) -->
+      <div id="results" class="results"></div>
+
+      <!-- Durum şeridi: VARSAYILAN KAPALI (ince tek satır). Başlığa tıklayınca açılır;
+           hata/uyarıda otomatik açılır. "Durum" etiketine 5 kez tıklamak gizli Debug'ı açar. -->
+      <div class="statusbar is-collapsed" id="statusbar">
+        <div class="statusbar-head" id="statusHead">
+          <span class="statusbar-caret" id="statusCaret">▸</span>
+          <span class="statusbar-label" id="statusLabel" title="Tıkla: aç/kapat · Geliştirici: 5 kez tıkla">Durum</span>
+          <span class="statusbar-dot" id="statusDot"></span>
+        </div>
+        <div id="output" class="output">Hazır.</div>
+      </div>
+
+      <!-- Debug araçları: varsayılan GİZLİ (geliştirici kısayoluyla açılır) -->
+      <div class="debug is-hidden" id="debugSection">
+        <button id="debugToggle" class="debug-toggle" type="button">
+          <span id="debugCaret" class="debug-caret">▾</span>Debug araçları
+        </button>
+        <div id="debugBody" class="debug-body">
+          <button id="testButton" class="btn btn-ghost btn-block" type="button">Aktif Sekansı Test Et</button>
+          <button id="exportAudioButton" class="btn btn-ghost btn-block" type="button">Sekans Sesini Dışa Aktar</button>
+          <button id="importCaptionButton" class="btn btn-ghost btn-block" type="button">Test Altyazısını Caption İzine Bas</button>
+          <button id="spikeTranscriptButton" class="btn btn-ghost btn-block" type="button">🧪 Faz 9 Spike: Native Transkript Yaz</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="index.js"></script>
+  </body>
+</html>

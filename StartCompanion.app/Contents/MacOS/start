@@ -1,0 +1,29 @@
+#!/bin/sh
+# Premiere Whisper companion'ını GÖRÜNMEZ başlatır.
+# Bu betik LSBackgroundOnly bir .app içinden çalışır → terminal/pencere açılmaz.
+#
+# YOLLAR ARTIK SABİT DEĞİL: bu betiğin konumundan türetilir. Böylece PremiereWhisper
+# klasörü nereye konursa konsun çalışır. Koşul: StartCompanion.app, PremiereWhisper/
+# kökünde companion/ ile sibling (kardeş) konumda dursun.
+#   Betik:  <BASE>/StartCompanion.app/Contents/MacOS/start
+#   Server: <BASE>/companion/server.py
+
+SELF="$0"
+case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac        # göreli ise mutlak yap
+APP_MACOS="$(dirname "$SELF")"                              # .../Contents/MacOS
+BASE="$(dirname "$(dirname "$(dirname "$APP_MACOS")")")"    # 3 üst → <BASE>
+SERVER="$BASE/companion/server.py"
+
+# Uyumlu python3 bul (server.py YALNIZ stdlib kullanır; herhangi bir python3 yeterli).
+# Sürümü sabitlemeden Python.framework'ün EN YÜKSEK sürümünü dener, sonra fallback'ler.
+PY=""
+for p in /Library/Frameworks/Python.framework/Versions/*/bin/python3; do
+  [ -x "$p" ] && PY="$p"
+done
+[ -x "$PY" ] || PY="$(command -v python3 2>/dev/null)"
+[ -x "$PY" ] || PY="/opt/homebrew/bin/python3"
+[ -x "$PY" ] || PY="/usr/local/bin/python3"
+[ -x "$PY" ] || PY="/usr/bin/python3"
+
+# exec ile bu süreç python3'e dönüşür; server.py /shutdown alınca çıkar, app de biter.
+exec "$PY" "$SERVER"

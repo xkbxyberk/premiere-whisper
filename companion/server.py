@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -226,6 +227,94 @@ def download_status():
         s = dict(_dl_state)
     s["pct"] = int(s["received"] * 100 / s["total"]) if s.get("total") else 0
     return s
+
+
+# ----------------------------------------------------------------------------
+# Gelişmiş kurulum (torch + torchaudio + pyannote venv) — panelden on-demand
+# ----------------------------------------------------------------------------
+# Tek "Gelişmiş paket": izole bir venv'e torch+torchaudio (→ wav2vec2 hizalama) ve
+# pyannote.audio (→ konuşmacı ayrımı) kurar. venv tabanı = server'ı çalıştıran Python
+# (kurulumda paketle gelen 3.12). Uzun sürer (GB'larca) → arka plan + faz raporu.
+
+_install_lock = threading.Lock()
+_install_state = {"active": False, "phase": None, "log": "", "done": False, "error": None, "started": 0}
+
+
+def _install_advanced_worker():
+    venv = _VENV_DIR
+    venv_py = DIARIZE_VENV_PYTHON
+
+    def set_phase(phase):
+        with _install_lock:
+            _install_state["phase"] = phase
+
+    def run(cmd, phase):
+        set_phase(phase)
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        with _install_lock:
+            _install_state["log"] = ((proc.stdout or "") + (proc.stderr or ""))[-1500:]
+        if proc.returncode != 0:
+            raise RuntimeError(f"{phase} başarısız:\n{(proc.stderr or proc.stdout or '')[-800:]}")
+
+    try:
+        os.makedirs(DIARIZATION_DIR, exist_ok=True)
+        if not os.path.isfile(venv_py):
+            run([sys.executable, "-m", "venv", venv], "Sanal ortam oluşturuluyor")
+        run([venv_py, "-m", "pip", "install", "--upgrade", "pip"], "pip güncelleniyor")
+        # torch önce: bitince wav2vec2 (hassas zamanlama) çalışır (pyannote başarısız olsa bile).
+        run([venv_py, "-m", "pip", "install", "torch", "torchaudio"], "torch + torchaudio indiriliyor (büyük, sabırlı olun)")
+        run([venv_py, "-m", "pip", "install", "pyannote.audio"], "pyannote.audio kuruluyor")
+        run([venv_py, "-c", "import torch, torchaudio, pyannote.audio"], "doğrulanıyor")
+        with _install_lock:
+            _install_state.update({"active": False, "done": True, "phase": "tamam"})
+    except Exception as exc:
+        with _install_lock:
+            _install_state.update({"active": False, "error": str(exc)})
+
+
+def start_advanced_install():
+    with _install_lock:
+        if _install_state["active"]:
+            return 409, {"ok": False, "error": "Kurulum zaten sürüyor."}
+    try:
+        free = shutil.disk_usage(BASE_DIR).free
+        if free < 6 * 1024 ** 3:
+            return 400, {"ok": False, "error": f"Disk alanı yetersiz: ~6 GB gerekir, {free // 1024 ** 3} GB boş."}
+    except OSError:
+        pass
+    with _install_lock:
+        _install_state.update(
+            {"active": True, "phase": "başlıyor", "log": "", "done": False, "error": None, "started": time.time()}
+        )
+    threading.Thread(target=_install_advanced_worker, daemon=True).start()
+    return 202, {"ok": True}
+
+
+def install_status():
+    with _install_lock:
+        s = dict(_install_state)
+    s["elapsed"] = int(time.time() - s["started"]) if s.get("started") else 0
+    return s
+
+
+def set_hf_token(token):
+    """Diarization için HF token'ı config.json'a yazar (kullanıcı lisansı ayrıca HF'de kabul eder)."""
+    token = (token or "").strip()
+    if not token:
+        return 400, {"ok": False, "error": "Token boş."}
+    cfg = {
+        "hfToken": token,
+        "model": "pyannote/speaker-diarization-community-1",
+        "enabled": True,
+        "device": "cpu",
+    }
+    try:
+        os.makedirs(DIARIZATION_DIR, exist_ok=True)
+        with open(DIARIZE_CONFIG, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=2)
+    except OSError as exc:
+        return 500, {"ok": False, "error": f"config.json yazılamadı: {exc}"}
+    return 200, {"ok": True}
 
 
 # ----------------------------------------------------------------------------
@@ -842,6 +931,9 @@ class CompanionHandler(BaseHTTPRequestHandler):
         if route == "/download-status":
             self._send_json(200, download_status())
             return
+        if route == "/install-status":
+            self._send_json(200, install_status())
+            return
         if route == "/health":
             diar_ok, diar_reason = diarization_status()
             align_ok, align_reason = alignment_status()
@@ -889,6 +981,28 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": f"Geçersiz JSON: {exc}"})
                 return
             status, payload = start_model_download(params.get("name"))
+            self._send_json(status, payload)
+            return
+
+        # Gelişmiş kurulum başlat (arka plan; ilerleme /install-status'tan).
+        if path == "/install-advanced":
+            status, payload = start_advanced_install()
+            self._send_json(status, payload)
+            return
+
+        # HF token kaydet (diarization için; lisans HF'de ayrıca kabul edilir).
+        if path == "/set-hf-token":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except (TypeError, ValueError):
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            try:
+                params = json.loads(raw.decode("utf-8")) if raw else {}
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._send_json(400, {"ok": False, "error": f"Geçersiz JSON: {exc}"})
+                return
+            status, payload = set_hf_token(params.get("token"))
             self._send_json(status, payload)
             return
 

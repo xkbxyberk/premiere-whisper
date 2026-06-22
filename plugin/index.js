@@ -61,6 +61,14 @@ const TRANSCRIBE_URL = `${COMPANION_BASE}/transcribe`;
 const SHUTDOWN_URL = `${COMPANION_BASE}/shutdown`;
 const DOWNLOAD_MODEL_URL = `${COMPANION_BASE}/download-model`;
 const DOWNLOAD_STATUS_URL = `${COMPANION_BASE}/download-status`;
+const INSTALL_ADVANCED_URL = `${COMPANION_BASE}/install-advanced`;
+const INSTALL_STATUS_URL = `${COMPANION_BASE}/install-status`;
+const SET_HF_TOKEN_URL = `${COMPANION_BASE}/set-hf-token`;
+
+// Gelişmiş kurulum rehberindeki resmi bağlantılar (tarayıcıda açılır).
+const HF_JOIN_URL = "https://huggingface.co/join";
+const HF_TOKENS_URL = "https://huggingface.co/settings/tokens";
+const HF_MODEL_URL = "https://huggingface.co/pyannote/speaker-diarization-community-1";
 
 // Görünmez başlatıcı app (shell.openPath ile açılır; argüman geçilemediği için
 // python3 ve server.py yolları app içine gömülü).
@@ -116,6 +124,10 @@ const state = {
   // İndirme durumu TEK KAYNAK olarak burada (DOM'da değil) → arayüz yeniden çizilse bile kaybolmaz.
   download: { active: false, name: null, pct: 0, received: 0, total: 0, error: null },
   _downloadPolling: false,
+  // Gelişmiş kurulum (torch+pyannote venv) durumu — tek kaynak state'te.
+  install: { active: false, phase: null, elapsed: 0, error: null },
+  _installPolling: false,
+  _tokenError: null,
   selectedModel: null,
   selectedLanguage: "auto",
   busy: false,
@@ -2355,6 +2367,7 @@ async function refreshModels() {
     applyCompanionPaths(data.paths); // GERÇEK kurulum yollarını companion'dan al (sabit ~/PremiereWhisper yerine)
     updateDiarizeUI(data.diarization || {}); // "Konuşmacıları ayır" anahtarını ayarla
     updateTimingDefault(data.alignment || {}); // wav2vec2 kuruluysa varsayılanı ona çek
+    updateAdvancedLink(); // "Gelişmiş özellikleri kur" linkini duruma göre göster/gizle
     state.modelCatalog = Array.isArray(data.catalog) ? data.catalog : [];
     const models = Array.isArray(data.models) ? data.models : [];
     populateModelPicker(models);
@@ -2394,6 +2407,8 @@ async function refreshModels() {
     // değilse: model yoksa indirme arayüzü, varsa boş/transkript durumu.
     if (document.querySelector("#results .model-dl")) {
       showModelDownloadPrompt();
+    } else if (document.querySelector("#results .adv-wizard")) {
+      showAdvancedWizard(); // gelişmiş sihirbaz açıksa açık tut (kurulum/availability güncellenir)
     } else if (!state.paragraphs.length && !state.captions.length) {
       renderResults();
     }
@@ -2561,6 +2576,236 @@ function pollDownloadStatus() {
     setTimeout(tick, 1000);
   };
   tick();
+}
+
+/* ------------------------------------------------------------------ *
+ * Gelişmiş kurulum sihirbazı (torch+pyannote venv + HF token rehberi)
+ * ------------------------------------------------------------------ */
+
+/** URL'yi varsayılan tarayıcıda açar (UXP shell.openExternal). */
+function openUrl(url) {
+  try {
+    if (shell && typeof shell.openExternal === "function") {
+      shell.openExternal(url);
+      return;
+    }
+  } catch (e) {
+    /* aşağıya düş */
+  }
+  setOutput(`Bağlantı açılamadı — elle açın: ${url}`, "warn");
+}
+
+/** Küçük Spectrum buton (size s) yardımcı. */
+function _spBtn(variant, text, onClick) {
+  const b = document.createElement("sp-button");
+  b.setAttribute("variant", variant);
+  b.setAttribute("size", "s");
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function _formatElapsed(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m ? `${m} dk ${s} sn` : `${s} sn`;
+}
+
+/** Token rehberinde bir adım: [numara] açıklama + URL + [Aç] butonu. */
+function _tokenStep(num, text, url) {
+  const row = el("div", "adv-step");
+  row.appendChild(el("div", "adv-step-num", num));
+  const body = el("div", "adv-step-body");
+  body.appendChild(el("div", "adv-step-text", text));
+  body.appendChild(el("div", "adv-step-url", url));
+  row.appendChild(body);
+  const btn = _spBtn("secondary", "Aç", () => openUrl(url));
+  btn.classList.add("adv-step-btn");
+  row.appendChild(btn);
+  return row;
+}
+
+function _advAddBack(wrap) {
+  const back = _spBtn("secondary", "← Geri", () => renderResults());
+  back.className = "model-dl-back";
+  wrap.appendChild(back);
+}
+
+/** Gelişmiş kurulum sihirbazını #results'a çizer (durum state'ten okunur). */
+function showAdvancedWizard() {
+  const results = clearResults();
+  if (!results) return;
+  const inst = state.install;
+  const venvReady = state.alignmentAvailable; // venv kurulu → wav2vec2 hazır
+  const diarReady = state.diarizationAvailable; // venv + token
+
+  const wrap = el("div", "state state-empty adv-wizard");
+  const icon = el("div", "state-icon");
+  icon.innerHTML = ICON_CAPTIONS;
+  wrap.appendChild(icon);
+  wrap.appendChild(el("div", "state-title", "Gelişmiş özellikler"));
+
+  // 1) KURULUM SÜRÜYOR
+  if (inst.active) {
+    wrap.appendChild(
+      el("div", "state-hint", "Kuruluyor — birkaç dakika sürebilir (büyük indirme). Panel kapalıyken de arka planda devam eder.")
+    );
+    wrap.appendChild(el("div", "adv-phase pw-pulse", `● ${inst.phase || "başlıyor…"}`));
+    wrap.appendChild(el("div", "adv-elapsed", `Geçen süre: ${_formatElapsed(inst.elapsed)}`));
+    results.appendChild(wrap);
+    return;
+  }
+
+  // 2) HENÜZ KURULU DEĞİL → tanıtım + Kur
+  if (!venvReady) {
+    wrap.appendChild(
+      el(
+        "div",
+        "state-hint",
+        "Şunları açar: hassas kelime zamanlaması (wav2vec2, <100ms) ve konuşmacı ayrımı (kim ne zaman konuştu). Tek seferlik ~2–3 GB indirme; sonrası çevrimdışı."
+      )
+    );
+    if (inst.error) wrap.appendChild(el("div", "model-dl-error", `Kurulum hatası: ${inst.error}`));
+    wrap.appendChild(_spBtn("cta", "Gelişmiş paketi kur", () => startAdvancedInstall()));
+    _advAddBack(wrap);
+    results.appendChild(wrap);
+    return;
+  }
+
+  // 3) venv KURULU → wav2vec2 hazır
+  wrap.appendChild(el("div", "adv-ok", "✓ Hassas zamanlama (wav2vec2) hazır"));
+
+  if (diarReady) {
+    wrap.appendChild(el("div", "adv-ok", "✓ Konuşmacı ayrımı hazır"));
+    wrap.appendChild(
+      el("div", "state-hint", "Her şey kurulu. Transcript'te 'En hassas — wav2vec2'yi seçebilir, 'Konuşmacıları ayır'ı kullanabilirsin.")
+    );
+    _advAddBack(wrap);
+    results.appendChild(wrap);
+    return;
+  }
+
+  // 4) wav2vec2 var, diarization yok → TOKEN REHBERİ (adım adım)
+  wrap.appendChild(
+    el("div", "state-hint", "Konuşmacı ayrımı (isteğe bağlı) için ücretsiz bir HuggingFace token'ı gerekir. Adımları sırayla yap:")
+  );
+  const steps = el("div", "adv-steps");
+  steps.appendChild(_tokenStep("1", "Ücretsiz HuggingFace hesabı aç (hesabın varsa bu adımı atla).", HF_JOIN_URL));
+  steps.appendChild(_tokenStep("2", "Token oluştur: 'New token' → Type: Read → Create → token'ı kopyala.", HF_TOKENS_URL));
+  steps.appendChild(_tokenStep("3", "Model lisansını kabul et: sayfada 'Agree and access repository' butonuna bas.", HF_MODEL_URL));
+  wrap.appendChild(steps);
+
+  wrap.appendChild(el("div", "adv-token-label", "4) Kopyaladığın token'ı yapıştır ve kaydet:"));
+  const inRow = el("div", "adv-token-row");
+  const tf = document.createElement("sp-textfield");
+  tf.id = "hfTokenInput";
+  tf.setAttribute("placeholder", "hf_...");
+  tf.className = "adv-token-input";
+  inRow.appendChild(tf);
+  inRow.appendChild(_spBtn("cta", "Kaydet", () => saveHfToken(tf.value)));
+  wrap.appendChild(inRow);
+  if (state._tokenError) wrap.appendChild(el("div", "model-dl-error", state._tokenError));
+
+  wrap.appendChild(el("div", "adv-note", "Not: İlk konuşmacı ayrımında pyannote modeli internetten iner (bir kez)."));
+  _advAddBack(wrap);
+  results.appendChild(wrap);
+}
+
+/** POST /install-advanced → tek poll döngüsü başlatır. */
+async function startAdvancedInstall() {
+  if (state.install.active) {
+    showAdvancedWizard();
+    return;
+  }
+  state.install = { active: true, phase: "başlıyor", elapsed: 0, error: null };
+  showAdvancedWizard();
+  setOutput("Gelişmiş paket kuruluyor…", "info");
+  try {
+    const res = await fetch(INSTALL_ADVANCED_URL, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data || data.ok === false) throw new Error((data && data.error) || `HTTP ${res.status}`);
+  } catch (err) {
+    state.install = { active: false, phase: null, elapsed: 0, error: describeError(err) };
+    setOutput(`Kurulum başlatılamadı: ${describeError(err)}`, "error");
+    showAdvancedWizard();
+    return;
+  }
+  pollInstallStatus();
+}
+
+/** TEK global poll: /install-status; faz/süreyi günceller; sihirbaz görünürse yeniden çizer. */
+function pollInstallStatus() {
+  if (state._installPolling) return;
+  state._installPolling = true;
+  const tick = async () => {
+    let s;
+    try {
+      s = await (await fetch(INSTALL_STATUS_URL, { method: "GET" })).json();
+    } catch (e) {
+      setTimeout(tick, 2000);
+      return;
+    }
+    if (s) {
+      state.install.phase = s.phase || state.install.phase;
+      state.install.elapsed = Number(s.elapsed) || 0;
+    }
+    if (s && s.error) {
+      state._installPolling = false;
+      state.install = { active: false, phase: null, elapsed: 0, error: s.error };
+      setOutput(`Kurulum hatası: ${s.error}`, "error");
+      if (document.querySelector("#results .adv-wizard")) showAdvancedWizard();
+      return;
+    }
+    if (s && s.done) {
+      state._installPolling = false;
+      state.install.active = false;
+      setOutput("Gelişmiş paket kuruldu.", "info");
+      await refreshModels(); // /health → availability güncellenir + sihirbaz yenilenir
+      return;
+    }
+    if (document.querySelector("#results .adv-wizard")) showAdvancedWizard();
+    setTimeout(tick, 2000);
+  };
+  tick();
+}
+
+/** POST /set-hf-token → diarization'ı etkinleştirir. */
+async function saveHfToken(token) {
+  const t = String(token || "").trim();
+  if (!t) {
+    state._tokenError = "Token boş — kopyaladığın hf_... değerini yapıştır.";
+    showAdvancedWizard();
+    return;
+  }
+  setOutput("Token kaydediliyor…", "info");
+  try {
+    const res = await fetch(SET_HF_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: t }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data || data.ok === false) throw new Error((data && data.error) || `HTTP ${res.status}`);
+  } catch (err) {
+    state._tokenError = `Kaydedilemedi: ${describeError(err)}`;
+    showAdvancedWizard();
+    return;
+  }
+  state._tokenError = null;
+  setOutput("Token kaydedildi. Konuşmacı ayrımı hazır.", "info");
+  await refreshModels(); // diarization availability güncellenir + sihirbaz yenilenir
+}
+
+/** "Gelişmiş özellikleri kur" linkini duruma göre göster/gizle + metnini ayarla. */
+function updateAdvancedLink() {
+  const row = document.getElementById("advancedSetupRow");
+  const link = document.getElementById("advancedSetupLink");
+  if (!row || !link) return;
+  const fullyReady = state.alignmentAvailable && state.diarizationAvailable;
+  row.classList.toggle("is-hidden", fullyReady || !state.companionConnected);
+  link.textContent = !state.alignmentAvailable
+    ? "⚙ Gelişmiş özellikleri kur (hassas zamanlama + konuşmacı ayrımı)"
+    : "⚙ Konuşmacı ayrımını kur (HuggingFace token)";
 }
 
 
@@ -3401,6 +3646,17 @@ function init() {
         return;
       }
       showModelDownloadPrompt();
+    });
+  }
+  // Gelişmiş özellikleri kur (hassas zamanlama + konuşmacı ayrımı).
+  const advancedSetupLink = document.getElementById("advancedSetupLink");
+  if (advancedSetupLink) {
+    advancedSetupLink.addEventListener("click", () => {
+      if (!state.companionConnected) {
+        setOutput("Önce companion'a bağlanın (Başlat).", "warn");
+        return;
+      }
+      showAdvancedWizard();
     });
   }
 

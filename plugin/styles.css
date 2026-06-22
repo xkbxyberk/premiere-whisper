@@ -851,6 +851,113 @@ sp-picker {
   max-width: 300px;
   text-align: center;
 }
+
+/* --- Gelişmiş kurulum girişi (link) --- */
+.advanced-row {
+  margin-top: 6px;
+}
+.advanced-link {
+  font-size: 11px;
+  color: var(--accent);
+  cursor: default;
+}
+.advanced-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+/* --- Gelişmiş kurulum sihirbazı (#results) --- */
+.pw-pulse {
+  animation: pw-pulse 1.4s ease-in-out infinite;
+}
+.adv-phase {
+  font-size: 12px;
+  color: var(--text);
+  margin-top: 6px;
+}
+.adv-elapsed {
+  font-size: 11px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.adv-ok {
+  font-size: 12px;
+  color: #4caf72;
+  margin-top: 2px;
+}
+.adv-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 8px;
+  text-align: left;
+}
+.adv-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.adv-step-num {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.adv-step-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.adv-step-text {
+  font-size: 11px;
+  color: var(--text);
+}
+.adv-step-url {
+  font-size: 10px;
+  color: var(--text-2);
+  margin-top: 2px;
+  word-break: break-all;
+}
+.adv-step-btn {
+  flex: 0 0 auto;
+  align-self: center;
+}
+.adv-token-label {
+  font-size: 11px;
+  color: var(--text);
+  max-width: 320px;
+  text-align: left;
+  margin-top: 12px;
+}
+.adv-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 6px;
+}
+.adv-token-input {
+  flex: 1 1 auto;
+}
+.adv-note {
+  margin-top: 10px;
+  font-size: 10px;
+  color: var(--text-2);
+  max-width: 320px;
+}
 /* Field-row'daki model indir ikon butonu (Yenile ile picker arasında) */
 .field-row .icon-btn {
   flex: 0 0 auto;

@@ -836,6 +836,19 @@ sp-picker {
   color: var(--text-2);
   text-align: center;
 }
+.model-dl-installed {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #4caf72; /* yeşil ✓ */
+}
+.model-dl-back {
+  margin-top: 14px;
+}
+/* Field-row'daki model indir ikon butonu (Yenile ile picker arasında) */
+.field-row .icon-btn {
+  flex: 0 0 auto;
+  margin-left: 4px;
+}
 
 /* Yumuşak yanıp sönme (ilerleme); animasyon desteklenmezse statik kalır */
 @keyframes pw-pulse {

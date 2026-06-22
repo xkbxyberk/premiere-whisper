@@ -43,6 +43,15 @@
             <sp-picker id="modelPicker" size="m" placeholder="Companion bekleniyor…">
               <sp-menu id="modelMenu" slot="options"></sp-menu>
             </sp-picker>
+            <!-- Model indir/yönet: her zaman görünür (kurulu + indirilebilir modeller). STROKE
+                 SVG'li <div> (UXP <button> SVG'yi gri yuvarlakla örtüyor). -->
+            <div id="modelDownloadBtn" class="icon-btn" title="Model indir / yönet" aria-label="Model indir">
+              <svg class="icon-svg" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true">
+                <path d="M9 2.5 V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M5.5 7 L9 10.5 L12.5 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M3.5 14 H14.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </div>
             <sp-button id="refreshButton" variant="secondary" size="m">Yenile</sp-button>
           </div>
         </div>

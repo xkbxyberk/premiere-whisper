@@ -2241,6 +2241,18 @@ async function importSrtIntoProject(project, srtPath) {
  * ------------------------------------------------------------------ */
 
 /** Model dropdown'ını verilen liste ile (yeniden) doldurur. */
+/** ggml dosya adından dostça ad: "ggml-large-v3-turbo.bin" -> "Large v3 Turbo". */
+function friendlyModelName(filename) {
+  const base = String(filename || "")
+    .replace(/^ggml-/i, "")
+    .replace(/\.bin$/i, "");
+  if (!base) return String(filename || "");
+  return base
+    .split(/[-.]+/)
+    .map((w) => (/^v\d+$/i.test(w) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
 function populateModelPicker(models) {
   const menu = document.getElementById("modelMenu");
   const picker = document.getElementById("modelPicker");
@@ -2257,7 +2269,7 @@ function populateModelPicker(models) {
   for (let i = 0; i < state.models.length; i += 1) {
     const item = document.createElement("sp-menu-item");
     item.value = state.models[i];
-    item.textContent = state.models[i];
+    item.textContent = friendlyModelName(state.models[i]);
     if (i === 0) {
       item.setAttribute("selected", "");
     }
@@ -2379,28 +2391,34 @@ function showModelDownloadPrompt() {
   icon.innerHTML = ICON_CAPTIONS;
   wrap.appendChild(icon);
 
-  wrap.appendChild(el("div", "state-title", "Başlamak için bir model indirin"));
+  wrap.appendChild(
+    el("div", "state-title", state.models.length ? "Modeller" : "Başlamak için bir model indirin")
+  );
   wrap.appendChild(
     el(
       "div",
       "state-hint",
-      "Transkripsiyon için bir Whisper modeli gerekir. İndirme tek seferliktir; sonrası tamamen çevrimdışı çalışır."
+      "İndirme tek seferliktir; sonrası tamamen çevrimdışı çalışır. İstediğin kadar model kurabilirsin."
     )
   );
 
   const list = el("div", "model-dl-list");
   const catalog = Array.isArray(state.modelCatalog) ? state.modelCatalog : [];
   for (const m of catalog) {
-    if (!m || !m.name || state.models.includes(m.name)) continue;
+    if (!m || !m.name) continue;
     const row = el("div", "model-dl-row");
     row.appendChild(el("div", "model-dl-label", m.label || m.name));
-    const btn = document.createElement("sp-button");
-    btn.setAttribute("variant", "primary");
-    btn.setAttribute("size", "s");
-    btn.className = "model-dl-btn";
-    btn.textContent = "İndir";
-    btn.addEventListener("click", () => startModelDownload(m.name));
-    row.appendChild(btn);
+    if (state.models.includes(m.name)) {
+      row.appendChild(el("div", "model-dl-installed", "✓ Kurulu"));
+    } else {
+      const btn = document.createElement("sp-button");
+      btn.setAttribute("variant", "primary");
+      btn.setAttribute("size", "s");
+      btn.className = "model-dl-btn";
+      btn.textContent = "İndir";
+      btn.addEventListener("click", () => startModelDownload(m.name));
+      row.appendChild(btn);
+    }
     list.appendChild(row);
   }
   wrap.appendChild(list);
@@ -2411,6 +2429,17 @@ function showModelDownloadPrompt() {
   prog.appendChild(bar);
   prog.appendChild(el("div", "model-dl-pct", "İndiriliyor…"));
   wrap.appendChild(prog);
+
+  // Model kuruluyken (yönetici manuel açıldığında): geri dön (transkript ya da boş durum).
+  if (state.models.length) {
+    const back = document.createElement("sp-button");
+    back.setAttribute("variant", "secondary");
+    back.setAttribute("size", "s");
+    back.className = "model-dl-back";
+    back.textContent = "← Geri";
+    back.addEventListener("click", () => renderResults());
+    wrap.appendChild(back);
+  }
 
   results.appendChild(wrap);
 }
@@ -2521,11 +2550,29 @@ function setCompanionConnected(connected) {
  */
 function updateTimingDefault(alignment) {
   state.alignmentAvailable = !!(alignment && alignment.available);
-  if (state._timingDefaultApplied) {
+  const picker = document.getElementById("timingPicker");
+  if (!picker) {
     return;
   }
-  const picker = document.getElementById("timingPicker");
-  if (picker) {
+
+  // wav2vec2 seçeneğini KURULU duruma göre kilitle/aç — kurulu değilken seçilip
+  // sessizce atlanmasını önler (DTW her zaman açık; whisper-cli'nin kendi özelliği).
+  const wbw = picker.querySelector('sp-menu-item[value="wav2vec2"]');
+  if (wbw) {
+    if (state.alignmentAvailable) {
+      wbw.removeAttribute("disabled");
+      wbw.textContent = "En hassas — wav2vec2 (<100ms)";
+    } else {
+      wbw.setAttribute("disabled", "");
+      wbw.textContent = "En hassas — wav2vec2 (gelişmiş kurulum gerekir)";
+      if (String(picker.value) === "wav2vec2") {
+        picker.value = "dtw"; // seçili ama kullanılamıyorsa DTW'ye düş
+      }
+    }
+  }
+
+  // Varsayılanı YALNIZ BİR kez ayarla (kullanıcı sonradan elle değiştirebilsin).
+  if (!state._timingDefaultApplied) {
     picker.value = state.alignmentAvailable ? "wav2vec2" : "dtw";
     state._timingDefaultApplied = true;
   }
@@ -2729,7 +2776,11 @@ function getSelectedLanguage() {
 function _timingMode() {
   const t = document.getElementById("timingPicker");
   const v = t ? String(t.value) : "dtw";
-  return v === "standard" || v === "wav2vec2" ? v : "dtw";
+  // wav2vec2 yalnız KURULUYSA geçerli; değilse DTW'ye düş (sessiz atlamayı önler).
+  if (v === "wav2vec2") {
+    return state.alignmentAvailable ? "wav2vec2" : "dtw";
+  }
+  return v === "standard" ? "standard" : "dtw";
 }
 
 async function runTranscribe() {
@@ -3301,6 +3352,17 @@ function init() {
   const refreshButton = document.getElementById("refreshButton");
   if (refreshButton) {
     refreshButton.addEventListener("click", refreshModels);
+  }
+  // Model indir/yönet — her zaman erişilebilir (kurulu + indirilebilir modeller).
+  const modelDownloadBtn = document.getElementById("modelDownloadBtn");
+  if (modelDownloadBtn) {
+    modelDownloadBtn.addEventListener("click", () => {
+      if (!state.companionConnected) {
+        setOutput("Önce companion'a bağlanın (Başlat).", "warn");
+        return;
+      }
+      showModelDownloadPrompt();
+    });
   }
 
   // Companion başlat/durdur (tek buton; duruma göre davranır).

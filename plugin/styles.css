@@ -844,6 +844,13 @@ sp-picker {
 .model-dl-back {
   margin-top: 14px;
 }
+.model-dl-error {
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--err);
+  max-width: 300px;
+  text-align: center;
+}
 /* Field-row'daki model indir ikon butonu (Yenile ile picker arasında) */
 .field-row .icon-btn {
   flex: 0 0 auto;

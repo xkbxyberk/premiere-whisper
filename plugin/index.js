@@ -113,6 +113,9 @@ const ICON_CAPTIONS =
 const state = {
   models: [],
   modelCatalog: [], // /health'ten gelen indirilebilir modeller (boşsa indirme arayüzü yok)
+  // İndirme durumu TEK KAYNAK olarak burada (DOM'da değil) → arayüz yeniden çizilse bile kaybolmaz.
+  download: { active: false, name: null, pct: 0, received: 0, total: 0, error: null },
+  _downloadPolling: false,
   selectedModel: null,
   selectedLanguage: "auto",
   busy: false,
@@ -2367,8 +2370,31 @@ async function refreshModels() {
       setCompanionStatus("Hazır", "ok", detail);
       setOutput("Hazır. Bir sekans seçip Transkribe Et'e basın.", "info");
     }
-    // Sonuç alanını güncelle: model yoksa indirme arayüzü, varsa boş/transkript durumu.
-    if (!state.paragraphs.length && !state.captions.length) {
+    // Panel indirme sırasında yeniden yüklendiyse: devam eden indirmeyi sürdür (state'i geri kur).
+    if (!state.download.active && !state._downloadPolling) {
+      try {
+        const ds = await (await fetch(DOWNLOAD_STATUS_URL, { method: "GET" })).json();
+        if (ds && ds.active) {
+          state.download = {
+            active: true,
+            name: ds.name,
+            pct: Number(ds.pct) || 0,
+            received: Number(ds.received) || 0,
+            total: Number(ds.total) || 0,
+            error: null,
+          };
+          pollDownloadStatus();
+        }
+      } catch (e) {
+        /* /download-status yoksa (eski companion) yoksay */
+      }
+    }
+
+    // Sonuç alanını güncelle. Model yöneticisi açıksa açık tut (yeni kurulu model ✓ ile görünsün);
+    // değilse: model yoksa indirme arayüzü, varsa boş/transkript durumu.
+    if (document.querySelector("#results .model-dl")) {
+      showModelDownloadPrompt();
+    } else if (!state.paragraphs.length && !state.captions.length) {
       renderResults();
     }
   } catch (domErr) {
@@ -2381,10 +2407,12 @@ async function refreshModels() {
  * Model indirme arayüzü (model yokken #results içinde gösterilir)
  * ------------------------------------------------------------------ */
 
-/** Model yokken: indirilebilir modelleri + (gizli) ilerleme çubuğunu çizer. */
+/** Model yönetici/indirme arayüzünü #results'a çizer. Durumu DOM'dan DEĞİL state.download'dan
+ *  okur → ikon butona basıp yeniden çizilse bile ilerleme KAYBOLMAZ. */
 function showModelDownloadPrompt() {
   const results = clearResults();
   if (!results) return;
+  const dl = state.download;
   const wrap = el("div", "state state-empty model-dl");
 
   const icon = el("div", "state-icon");
@@ -2402,6 +2430,7 @@ function showModelDownloadPrompt() {
     )
   );
 
+  const mb = (b) => (b ? `${(b / (1024 * 1024)).toFixed(0)} MB` : "0 MB");
   const list = el("div", "model-dl-list");
   const catalog = Array.isArray(state.modelCatalog) ? state.modelCatalog : [];
   for (const m of catalog) {
@@ -2410,12 +2439,15 @@ function showModelDownloadPrompt() {
     row.appendChild(el("div", "model-dl-label", m.label || m.name));
     if (state.models.includes(m.name)) {
       row.appendChild(el("div", "model-dl-installed", "✓ Kurulu"));
+    } else if (dl.active && dl.name === m.name) {
+      row.appendChild(el("div", "model-dl-installed", `%${dl.pct} ↓`)); // bu model şu an iniyor
     } else {
       const btn = document.createElement("sp-button");
       btn.setAttribute("variant", "primary");
       btn.setAttribute("size", "s");
       btn.className = "model-dl-btn";
       btn.textContent = "İndir";
+      if (dl.active) btn.setAttribute("disabled", ""); // başka indirme sürerken kilitli
       btn.addEventListener("click", () => startModelDownload(m.name));
       row.appendChild(btn);
     }
@@ -2423,12 +2455,20 @@ function showModelDownloadPrompt() {
   }
   wrap.appendChild(list);
 
-  const prog = el("div", "model-dl-progress is-hidden");
-  const bar = el("div", "model-dl-bar");
-  bar.appendChild(el("div", "model-dl-fill"));
-  prog.appendChild(bar);
-  prog.appendChild(el("div", "model-dl-pct", "İndiriliyor…"));
-  wrap.appendChild(prog);
+  // İlerleme çubuğu — yalnız aktif indirmede (state'ten).
+  if (dl.active) {
+    const prog = el("div", "model-dl-progress");
+    const bar = el("div", "model-dl-bar");
+    const fill = el("div", "model-dl-fill");
+    fill.style.width = `${dl.pct}%`;
+    bar.appendChild(fill);
+    prog.appendChild(bar);
+    const sizeStr = dl.total ? `${mb(dl.received)} / ${mb(dl.total)}` : mb(dl.received);
+    prog.appendChild(el("div", "model-dl-pct", `İndiriliyor… %${dl.pct} (${sizeStr})`));
+    wrap.appendChild(prog);
+  } else if (dl.error) {
+    wrap.appendChild(el("div", "model-dl-error", `İndirme hatası: ${dl.error}`));
+  }
 
   // Model kuruluyken (yönetici manuel açıldığında): geri dön (transkript ya da boş durum).
   if (state.models.length) {
@@ -2444,19 +2484,23 @@ function showModelDownloadPrompt() {
   results.appendChild(wrap);
 }
 
-/** İlerleme alanını gösterir + indirme butonlarını kilitler. */
-function setDownloadUiBusy() {
-  const wrap = document.querySelector("#results .model-dl");
-  if (!wrap) return;
-  wrap.querySelectorAll("sp-button").forEach((b) => b.setAttribute("disabled", ""));
-  const prog = wrap.querySelector(".model-dl-progress");
-  if (prog) prog.classList.remove("is-hidden");
+/** Manager şu an görünüyorsa state'ten yeniden çiz (canlı ilerleme). */
+function refreshModelManagerIfVisible() {
+  if (document.querySelector("#results .model-dl")) {
+    showModelDownloadPrompt();
+  }
 }
 
-/** POST /download-model → sonra ilerlemeyi yoklamaya başlar. */
+/** POST /download-model → tek global yoklama döngüsünü başlatır. Aktif indirme varken
+ *  yeniden başlatmaz (409 hatasını önler), sadece mevcut durumu gösterir. */
 async function startModelDownload(name) {
-  setDownloadUiBusy();
-  setOutput(`Model indiriliyor: ${name}`, "info");
+  if (state.download.active) {
+    showModelDownloadPrompt(); // zaten iniyor — mevcut ilerlemeyi göster, yeni istek atma
+    return;
+  }
+  state.download = { active: true, name, pct: 0, received: 0, total: 0, error: null };
+  showModelDownloadPrompt();
+  setOutput(`Model indiriliyor: ${friendlyModelName(name)}`, "info");
   try {
     const res = await fetch(DOWNLOAD_MODEL_URL, {
       method: "POST",
@@ -2465,6 +2509,7 @@ async function startModelDownload(name) {
     });
     const data = await res.json().catch(() => ({}));
     if (data && data.already) {
+      state.download.active = false;
       await refreshModels();
       return;
     }
@@ -2472,18 +2517,19 @@ async function startModelDownload(name) {
       throw new Error((data && data.error) || `HTTP ${res.status}`);
     }
   } catch (err) {
+    state.download = { active: false, name: null, pct: 0, received: 0, total: 0, error: describeError(err) };
     setOutput(`İndirme başlatılamadı: ${describeError(err)}`, "error");
-    showModelDownloadPrompt(); // butonları yeniden aktif et
+    refreshModelManagerIfVisible();
     return;
   }
   pollDownloadStatus();
 }
 
-/** GET /download-status'u periyodik yoklar; bar'ı günceller; bitince modelleri yeniler. */
+/** TEK global yoklama döngüsü: state.download'ı günceller, manager görünürse yeniden çizer. */
 function pollDownloadStatus() {
-  let stopped = false;
+  if (state._downloadPolling) return; // çift döngü olmasın
+  state._downloadPolling = true;
   const tick = async () => {
-    if (stopped) return;
     let s;
     try {
       const res = await fetch(DOWNLOAD_STATUS_URL, { method: "GET" });
@@ -2492,38 +2538,31 @@ function pollDownloadStatus() {
       setTimeout(tick, 1500); // geçici ağ hatası — tekrar dene
       return;
     }
-    updateDownloadProgress(s);
+    if (s) {
+      state.download.received = Number(s.received) || 0;
+      state.download.total = Number(s.total) || 0;
+      state.download.pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
+    }
     if (s && s.error) {
-      stopped = true;
+      state._downloadPolling = false;
+      state.download = { active: false, name: null, pct: 0, received: 0, total: 0, error: s.error };
       setOutput(`İndirme hatası: ${s.error}`, "error");
-      showModelDownloadPrompt();
+      refreshModelManagerIfVisible();
       return;
     }
     if (s && s.done) {
-      stopped = true;
+      state._downloadPolling = false;
+      state.download.active = false;
       setOutput("Model indirildi. Hazır.", "info");
-      await refreshModels();
+      await refreshModels(); // modeller güncellenir; manager görünürse ✓ Kurulu ile yenilenir
       return;
     }
+    refreshModelManagerIfVisible(); // ilerlemeyi canlı yansıt
     setTimeout(tick, 1000);
   };
   tick();
 }
 
-/** İlerleme çubuğu + yüzde/MB metnini günceller. */
-function updateDownloadProgress(s) {
-  const wrap = document.querySelector("#results .model-dl");
-  if (!wrap || !s) return;
-  const fill = wrap.querySelector(".model-dl-fill");
-  const pctEl = wrap.querySelector(".model-dl-pct");
-  const pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
-  if (fill) fill.style.width = `${pct}%`;
-  if (pctEl) {
-    const mb = (b) => (b ? `${(b / (1024 * 1024)).toFixed(0)} MB` : "0 MB");
-    const sizeStr = s.total ? `${mb(s.received)} / ${mb(s.total)}` : mb(s.received);
-    pctEl.textContent = `İndiriliyor… %${pct} (${sizeStr})`;
-  }
-}
 
 /* ------------------------------------------------------------------ *
  * Companion başlat / durdur (panel içinden, görünmez app ile)

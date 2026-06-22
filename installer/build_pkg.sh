@@ -62,10 +62,16 @@ chmod -R +x "$APPSUP/python/bin" 2>/dev/null || true
 
 echo "==> component pkg (pkgbuild)"
 mkdir -p "$BUILD/out"
+# .app bundle'ının "relocate" edilip yanlış yere/dev kopyasına kurulmasını ENGELLE:
+# component plist üret, BundleIsRelocatable=false yap. Yoksa pkgbuild .app'i
+# sistemde arar ve sabit konuma (Application Support) kurmaz.
+pkgbuild --analyze --root "$PAYLOAD" "$BUILD/out/component.plist" >/dev/null
+/usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$BUILD/out/component.plist" 2>/dev/null || true
 pkgbuild --root "$PAYLOAD" \
          --install-location "/" \
          --identifier "$IDENT" \
          --version "$VERSION" \
+         --component-plist "$BUILD/out/component.plist" \
          --scripts "$HERE/scripts" \
          "$BUILD/out/component.pkg"
 

@@ -17,7 +17,7 @@ Premiere Whisper is a UXP panel for Premiere Pro that transcribes your sequence 
 - **Optional advanced features** installed on demand from inside the panel (precise timing + speaker separation).
 - **macOS (Apple Silicon)**, **Premiere Pro 25.6+**.
 
-**Install:** download the Companion installer (`.pkg`) and the plugin (`.ccx`) from [Releases](../../releases). Follow the Turkish step‑by‑step guide below (the in‑panel guidance is in Turkish).
+**Install:** download **one file** — the Companion installer (`.pkg`) — from [Releases](../../releases). It installs **both** the engine and the Premiere panel automatically (no Creative Cloud step, no admin password). Follow the Turkish step‑by‑step guide below (the in‑panel guidance is in Turkish).
 
 ---
 
@@ -45,24 +45,22 @@ Premiere Whisper is a UXP panel for Premiere Pro that transcribes your sequence 
 
 ## Kurulum
 
-İki parça: **motor (companion)** ve **panel (eklenti)**.
+**Tek paket her şeyi kurar** — hem motoru (companion) hem paneli (eklenti). Creative Cloud'da ayrıca bir şey yüklemene, `.ccx` açmana gerek yok.
 
-### 1) Companion (motor) — `.pkg`
+### 1) Tek kurulum — `.pkg`
 1. [Releases](../../releases)'ten `PremiereWhisper-Companion.pkg`'ı indir.
 2. Çift tıkla → **"Yalnızca benim için kur"** (yönetici parolası gerekmez).
 3. *(İmzasız sürüm; uyarı çıkarsa: Sistem Ayarları → Gizlilik ve Güvenlik → "Yine de Aç".)*
+4. Kurulum biter bitmez **motor + panel birlikte** kurulur. Premiere Pro açıksa **kapatıp yeniden başlat** → **Window → Premiere Whisper**.
 
-Motor `~/Library/Application Support/PremiereWhisper/` altına kurulur ve oturum açılışında arka planda otomatik başlar (yalnız `127.0.0.1:8765`'i dinler).
+Motor `~/Library/Application Support/PremiereWhisper/` altına kurulur, oturum açılışında arka planda otomatik başlar (yalnız `127.0.0.1:8765`'i dinler). Panel, Adobe'nin kendi yükleyicisiyle (UPIA) senin kullanıcı profiline kurulur — **Creative Cloud / `.ccx` adımı gerekmez** (ve onun `-2` / `-4` hataları yaşanmaz).
 
-### 2) Panel (eklenti) — `.ccx`
-- [Releases](../../releases)'ten `PremiereWhisper.ccx`'i indir → çift tıkla → Creative Cloud Desktop kurar.
-- *(Geliştirme: [UXP Developer Tool](https://developer.adobe.com/premiere-pro/uxp/) ile `plugin/manifest.json`'u Load edebilirsin.)*
-- Premiere'de **Window → Premiere Whisper**.
+> **Manuel / gelişmiş yol (gerekmez):** İstersen `.ccx`'i ayrıca indirip çift tıklayabilir (Creative Cloud) ya da [UXP Developer Tool](https://developer.adobe.com/premiere-pro/uxp/) ile `plugin/manifest.json`'u Load edebilirsin.
 
-### 3) İlk açılış — model indir
+### 2) İlk açılış — model indir
 Panel açılınca **"Başlamak için bir model indirin"** der. **Large v3 Turbo** (önerilen, ~1.5 GB) → **İndir**. Bittikten sonra her şey çevrimdışı.
 
-### 4) (Opsiyonel) Gelişmiş özellikler — hassas zamanlama + konuşmacı ayrımı
+### 3) (Opsiyonel) Gelişmiş özellikler — hassas zamanlama + konuşmacı ayrımı
 Panelde **"⚙ Gelişmiş özellikleri kur"** → **Gelişmiş paketi kur** (torch + pyannote, ~birkaç dakika). Bitince **wav2vec2** açılır (token gerekmez).
 
 **Konuşmacı ayrımı** için ücretsiz bir HuggingFace token'ı gerekir — panel seni 4 adımda yönlendirir:
@@ -100,6 +98,12 @@ Sesin ve metnin **bilgisayarından çıkmaz**. Companion yalnız `127.0.0.1` (ye
 
 ## Sorun giderme
 
+- **Panel Premiere'de görünmüyor:** Premiere Pro'yu **tamamen kapatıp yeniden aç** (eklenti açılışta yüklenir), sonra **Window** menüsüne bak. `.pkg` paneli zaten kurar; ayrıca `.ccx` kurman gerekmez.
+- **`.ccx`'i elle kurarken "Hata kodu -2" veya "-4":** Bu, `.ccx` dosyasıyla **değil**, Creative Cloud'un macOS izinleriyle ilgili bir sorundur. **En kolay çözüm:** `.ccx`'i hiç kullanma — `.pkg` paneli kendisi kurar. Yine de elle kurmak istersen: Sistem Ayarları → Gizlilik ve Güvenlik → **Tam Disk Erişimi**'ne **Creative Cloud** ve **Adobe Desktop Service**'i ekle; ya da terminalden Adobe'nin kendi yükleyicisini kullan:
+  ```sh
+  "/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent" \
+    --install ~/Library/Application\ Support/PremiereWhisper/PremiereWhisper.ccx
+  ```
 - **Panel "Bağlantı yok" diyor:** companion çalışmıyor olabilir. Mac'i yeniden başlat ya da `~/Library/Application Support/PremiereWhisper/StartCompanion.app`'i aç. Log: `/tmp/premierewhisper-companion.log`.
 - **wav2vec2 kilitli:** önce **Gelişmiş paketi kur** (torch gerekir; token gerekmez).
 - **Konuşmacı ayrımı çalışmıyor:** HF token + model lisansı (4 adım) tamam mı?

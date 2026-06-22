@@ -9,14 +9,18 @@
     <!-- Yalnız Apple Silicon (arm64) — Faz 1 kararı. -->
     <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
 
-    <welcome language="tr" mime-type="text/plain"><![CDATA[Premiere Whisper transkripsiyon motoru (companion) kuruluyor.
+    <welcome language="tr" mime-type="text/plain"><![CDATA[Premiere Whisper kuruluyor.
 
-Bu paket yalnızca SİZİN kullanıcı hesabınıza kurulur; yönetici parolası gerekmez.
-Python veya başka bir şey kurmanıza gerek yoktur — her şey pakete dahildir.]]></welcome>
+Bu TEK paket hem transkripsiyon motorunu hem de Premiere Pro panelini (eklenti)
+kurar. Creative Cloud'da ayrıca bir şey yüklemenize, .ccx açmanıza gerek YOKTUR.
 
-    <conclusion language="tr" mime-type="text/plain"><![CDATA[Kuruldu.
+Yalnızca SİZİN kullanıcı hesabınıza kurulur; yönetici parolası gerekmez. Python
+veya başka bir bağımlılık kurmanıza gerek yoktur — her şey pakete dahildir.]]></welcome>
 
-Premiere Pro'da Premiere Whisper panelini açın; motor oturum açılışında otomatik
+    <conclusion language="tr" mime-type="text/plain"><![CDATA[Kuruldu — motor ve panel birlikte.
+
+Premiere Pro'yu açın (zaten açıksa kapatıp yeniden başlatın). Window (Pencere)
+menüsünden "Premiere Whisper" panelini seçin. Motor oturum açılışında otomatik
 başlar. İlk transkripsiyon için bir model gerekir (panel sizi yönlendirir).]]></conclusion>
 
     <pkg-ref id="com.premierewhisper.companion"/>

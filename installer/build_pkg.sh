@@ -60,8 +60,18 @@ cp "$HERE/launchd/$IDENT.plist" "$LAGENTS/$IDENT.plist"
 # bundled python bin'leri çalıştırılabilir
 chmod -R +x "$APPSUP/python/bin" 2>/dev/null || true
 
-echo "==> component pkg (pkgbuild)"
+echo "==> Eklenti paketi (.ccx) — plugin/ → zip (manifest kökte, host=object)"
+# Bu .ccx hem release'e konur hem de payload'a gömülür; postinstall onu UPIA ile
+# Adobe UXP'ye kurar (kullanıcı Creative Cloud'a / .ccx'e dokunmaz). Dev dosyaları
+# (CLAUDE.md, make_icons.py, .DS_Store) HARİÇ — release .ccx içeriğiyle birebir.
 mkdir -p "$BUILD/out"
+CCX_OUT="$BUILD/out/PremiereWhisper.ccx"
+rm -f "$CCX_OUT"
+( cd "$REPO/plugin" && /usr/bin/zip -r -X -D -q "$CCX_OUT" . \
+    -x 'CLAUDE.md' -x 'icons/make_icons.py' -x '.DS_Store' -x '*/.DS_Store' -x '__MACOSX/*' )
+cp "$CCX_OUT" "$APPSUP/PremiereWhisper.ccx"
+
+echo "==> component pkg (pkgbuild)"
 # .app bundle'ının "relocate" edilip yanlış yere/dev kopyasına kurulmasını ENGELLE:
 # component plist üret, BundleIsRelocatable=false yap. Yoksa pkgbuild .app'i
 # sistemde arar ve sabit konuma (Application Support) kurmaz.

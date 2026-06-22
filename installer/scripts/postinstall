@@ -22,4 +22,16 @@ UID_NUM="$(id -u)"
 /bin/launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>/dev/null \
   || /bin/launchctl load -w "$PLIST" 2>/dev/null || true
 
+# 4) Eklentiyi (.ccx) Adobe UXP'ye kur — Creative Cloud çift-tık yolunu (ve onun
+#    -2/-4 hatalarını) tamamen baypas eder. Script kullanıcı olarak çalıştığı için
+#    eklenti kullanıcının kendi Adobe profiline kurulur. Best-effort: Adobe CC yoksa
+#    veya UPIA değişmişse sessizce atla — kullanıcı .ccx'i elle de kurabilir.
+CCX="$BASE/PremiereWhisper.ccx"
+UPIA="/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent"
+if [ -f "$CCX" ] && [ -x "$UPIA" ]; then
+  # Önce eski sürümü kaldır (idempotent yükseltme), sonra kur.
+  "$UPIA" --remove "Premiere Whisper" >/dev/null 2>&1 || true
+  "$UPIA" --install "$CCX" >/dev/null 2>&1 || true
+fi
+
 exit 0

@@ -12,7 +12,7 @@
 # =============================================================================
 set -euo pipefail
 
-VERSION="${1:-0.1.0}"
+VERSION="${1:-0.2.0}"
 IDENT="com.premierewhisper.companion"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

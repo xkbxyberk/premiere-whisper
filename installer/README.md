@@ -26,7 +26,7 @@ eski kullanıcı LaunchAgent'ı kaldırılır.
 
 ```bash
 bash installer/fetch_deps.sh      # binary'leri .build/ içine indirir (~30MB)
-bash installer/build_pkg.sh 0.1.0 # .pkg üretir → installer/.build/out/
+bash installer/build_pkg.sh 0.2.0 # .pkg üretir → installer/.build/out/
 ```
 
 Çıktı: `installer/.build/out/PremiereWhisper-Companion.pkg`

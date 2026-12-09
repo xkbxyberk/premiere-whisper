@@ -57,6 +57,12 @@ olarak CPU'da bir kez yeniden denenir. Kullanılan cihaz çıktı JSON'unda `"de
 Ölçüm (Apple Silicon, 12 dk Türkçe toplantı, community-1): CPU **497 sn**, MPS **88 sn**
 (~5,6× hızlı); iki çalıştırmanın konuşmacı ataması zamanın %99,8'inde aynı.
 
+**wav2vec2 hizalama** (`align_mms.py`) da aynı `device` ayarını kullanır: wav2vec2 modeli
+hızlandırıcıda çalışır, `forced_align` ise yalnız CPU/CUDA çekirdeği olduğundan CPU'da yapılır
+(emission CPU'ya alınır). MPS'te hata olursa o andan itibaren CPU'ya düşülür. Ölçüm (aynı kayıt,
+227 segment penceresi, 1454 kelime, model yükleme dahil): CPU **42,5 sn**, MPS **24,7 sn**
+(~1,7×); kelime zamanları iki cihazda **birebir aynı**.
+
 Belirli bir cihazı zorlamak için `config.json` → `"device": "cpu"` / `"mps"` / `"cuda"`.
 
 ## FFmpeg (gerekli)

@@ -1,11 +1,11 @@
 # Premiere Whisper — Companion Kurucusu (macOS, Faz 1 MVP)
 
 Bu klasör, **companion motorunu** (Python + whisper-cli) sıradan bir kullanıcının
-hiçbir şey kurmadan yükleyebileceği bir `.pkg` haline getirir. Kurulum **per-user**'dır
-(yönetici parolası gerekmez); her şey şuraya iner:
+hiçbir şey kurmadan yükleyebileceği bir `.pkg` haline getirir. Kurulum **Uygulamalar
+klasörüne** yapılır (yönetici parolası ister); her şey şuraya iner:
 
 ```
-~/Library/Application Support/PremiereWhisper/
+/Applications/PremiereWhisper/
   python/        taşınabilir CPython 3.12 (paketle gelir)
   bin/whisper-cli  arm64 + Metal, kendine yeten
   companion/server.py
@@ -13,8 +13,14 @@ hiçbir şey kurmadan yükleyebileceği bir `.pkg` haline getirir. Kurulum **per
   presets/WhisperWAV.epr
   models/        (boş — ilk açılışta indirilir / kopyalanır)
   StartCompanion.app
-~/Library/LaunchAgents/com.premierewhisper.companion.plist   ← oturum açılışında başlatır
+/Library/LaunchAgents/com.premierewhisper.companion.plist   ← oturum açılışında başlatır
 ```
+
+`postinstall` klasörün sahipliğini kurulumu yapan kullanıcıya verir (companion `models/`,
+`temp/`, `diarization/` altına yazar). Eski sürümün kurulumu
+(`~/Library/Application Support/PremiereWhisper`) bulunursa modeller, `diarization/venv`
+ve `diarization/config.json` taşınır (venv'deki mutlak yollar düzeltilir), eski klasör ve
+eski kullanıcı LaunchAgent'ı kaldırılır.
 
 ## İnşa (geliştirici)
 

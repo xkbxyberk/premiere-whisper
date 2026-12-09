@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Premiere Whisper — Companion .pkg kurucusunu inşa eder (macOS arm64, per-user)
+# Premiere Whisper — Companion .pkg kurucusunu inşa eder (macOS arm64, /Applications)
 # =============================================================================
 # Önkoşul: önce binary'ler .build/ içine indirilmiş olmalı:
 #   - .build/python/                                  (python-build-standalone, arm64)
@@ -20,7 +20,7 @@ REPO="$(dirname "$HERE")"
 BUILD="$HERE/.build"
 STAGE="$BUILD/stage"
 PAYLOAD="$STAGE/payload"
-APPSUP="$PAYLOAD/Library/Application Support/PremiereWhisper"
+APPSUP="$PAYLOAD/Applications/PremiereWhisper"
 LAGENTS="$PAYLOAD/Library/LaunchAgents"
 
 PY_DIR="$BUILD/python"
@@ -74,7 +74,7 @@ cp "$CCX_OUT" "$APPSUP/PremiereWhisper.ccx"
 echo "==> component pkg (pkgbuild)"
 # .app bundle'ının "relocate" edilip yanlış yere/dev kopyasına kurulmasını ENGELLE:
 # component plist üret, BundleIsRelocatable=false yap. Yoksa pkgbuild .app'i
-# sistemde arar ve sabit konuma (Application Support) kurmaz.
+# sistemde arar ve sabit konuma (/Applications/PremiereWhisper) kurmaz.
 pkgbuild --analyze --root "$PAYLOAD" "$BUILD/out/component.plist" >/dev/null
 /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$BUILD/out/component.plist" 2>/dev/null || true
 pkgbuild --root "$PAYLOAD" \
@@ -85,7 +85,7 @@ pkgbuild --root "$PAYLOAD" \
          --scripts "$HERE/scripts" \
          "$BUILD/out/component.pkg"
 
-echo "==> ürün pkg (productbuild, per-user, arm64)"
+echo "==> ürün pkg (productbuild, sistem geneli /Applications, arm64)"
 sed "s/__VERSION__/$VERSION/g" "$HERE/distribution.xml" > "$BUILD/out/distribution.xml"
 productbuild --distribution "$BUILD/out/distribution.xml" \
              --package-path "$BUILD/out" \

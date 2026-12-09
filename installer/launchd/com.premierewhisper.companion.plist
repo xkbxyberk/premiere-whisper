@@ -13,7 +13,7 @@
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>exec "$HOME/Library/Application Support/PremiereWhisper/python/bin/python3" "$HOME/Library/Application Support/PremiereWhisper/companion/server.py"</string>
+        <string>exec "/Applications/PremiereWhisper/python/bin/python3" "/Applications/PremiereWhisper/companion/server.py"</string>
     </array>
 
     <!-- Oturum açılışında başlat. Temiz /shutdown'da diriltme YOK (panel Durdur'a

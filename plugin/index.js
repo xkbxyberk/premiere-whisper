@@ -41,7 +41,7 @@ function getHomeDir() {
 // Yol değişkenleri: VARSAYILAN olarak ~/PremiereWhisper (geliştirme kurulumu).
 // Companion bağlanınca GERÇEK kurulum yollarını /health'ten bildirir ve
 // applyCompanionPaths() bunları günceller — böylece kurucu konumu (örn.
-// ~/Library/Application Support/PremiereWhisper) panele SABİT kodlanmaz. Bu yüzden
+// /Applications/PremiereWhisper) panele SABİT kodlanmaz. Bu yüzden
 // `const` değil `let`.
 let BASE_DIR = `${getHomeDir()}/PremiereWhisper`;
 let TEMP_DIR = `${BASE_DIR}/temp`;
@@ -2426,7 +2426,7 @@ function populateModelPicker(models) {
 /**
  * Companion /health'te bildirdiği GERÇEK kurulum yollarını panele uygular.
  * Böylece panel ~/PremiereWhisper'a SABİT bağlı kalmaz; kurucu nereye kurarsa
- * (örn. ~/Library/Application Support/PremiereWhisper) panel otomatik uyumlanır.
+ * (örn. /Applications/PremiereWhisper) panel otomatik uyumlanır.
  * Eski companion (paths döndürmeyen) ile de çalışır: varsayılanlar korunur.
  */
 function applyCompanionPaths(p) {

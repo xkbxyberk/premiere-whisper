@@ -1190,7 +1190,7 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 },
                 # Panelin SABİT yola ('~/PremiereWhisper') bağımlı kalmaması için companion
                 # kendi kurulum konumunu bildirir; panel bu yolları /health'ten okur. Böylece
-                # kurucu nereye kurarsa kursun (örn. ~/Library/Application Support/…) panel uyumlanır.
+                # kurucu nereye kurarsa kursun (örn. /Applications/PremiereWhisper) panel uyumlanır.
                 "paths": {
                     "baseDir": BASE_DIR,
                     "tempDir": TEMP_DIR,
@@ -1298,7 +1298,7 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
 def main():
     # temp/ klasörünü baştan oluştur: panel, sesi (WAV) companion'a vermeden ÖNCE
-    # buraya yazar; yeni kurulum konumunda (Application Support) henüz var olmayabilir.
+    # buraya yazar; yeni kurulum konumunda (/Applications/PremiereWhisper) henüz var olmayabilir.
     os.makedirs(TEMP_DIR, exist_ok=True)
     httpd = ThreadingHTTPServer((HOST, PORT), CompanionHandler)
     print("=" * 60)

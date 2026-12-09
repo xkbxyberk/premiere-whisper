@@ -2,9 +2,10 @@
 <installer-gui-script minSpecVersion="2">
     <title>Premiere Whisper — Companion</title>
 
-    <!-- SADECE kullanıcının ev dizinine kur (yönetici parolası gerekmez). Dosyalar
-         ~/Library/Application Support/PremiereWhisper ve ~/Library/LaunchAgents altına iner. -->
-    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <!-- Sistem geneline kur (yönetici parolası ister). Dosyalar /Applications/PremiereWhisper
+         ve /Library/LaunchAgents altına iner; postinstall sahipliği kurulumu yapan kullanıcıya verir
+         ve eski ~/Library/Application Support kurulumunu (modeller, venv, ayar) buraya taşır. -->
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
 
     <!-- Yalnız Apple Silicon (arm64) — Faz 1 kararı. -->
     <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
@@ -14,8 +15,10 @@
 Bu TEK paket hem transkripsiyon motorunu hem de Premiere Pro panelini (eklenti)
 kurar. Creative Cloud'da ayrıca bir şey yüklemenize, .ccx açmanıza gerek YOKTUR.
 
-Yalnızca SİZİN kullanıcı hesabınıza kurulur; yönetici parolası gerekmez. Python
-veya başka bir bağımlılık kurmanıza gerek yoktur — her şey pakete dahildir.]]></welcome>
+Uygulamalar klasörüne (/Applications/PremiereWhisper) kurulur; bu yüzden yönetici
+parolası istenir. Önceki bir sürüm ~/Library/Application Support altındaysa modelleri
+ve gelişmiş paketi yeniden indirmeden buraya taşınır. Python veya başka bir bağımlılık
+kurmanıza gerek yoktur — her şey pakete dahildir.]]></welcome>
 
     <conclusion language="tr" mime-type="text/plain"><![CDATA[Kuruldu — motor ve panel birlikte.
 

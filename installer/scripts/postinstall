@@ -1,37 +1,88 @@
 #!/bin/bash
 # =============================================================================
 # Premiere Whisper Companion — postinstall
-# Home-domain (per-user) kurulumda script kullanıcı olarak çalışır; $HOME doğru.
+# Sistem (localSystem) kurulumu: dosyalar /Applications/PremiereWhisper ve
+# /Library/LaunchAgents altına iner; bu script ROOT olarak çalışır. Kullanıcıya özel
+# işler (dosya sahipliği, LaunchAgent'ı oturuma yükleme, Adobe eklentisi) kurulumu
+# yapan, konsolda oturum açmış kullanıcı adına yapılır.
 # =============================================================================
-BASE="$HOME/Library/Application Support/PremiereWhisper"
-PLIST="$HOME/Library/LaunchAgents/com.premierewhisper.companion.plist"
+BASE="/Applications/PremiereWhisper"
+LABEL="com.premierewhisper.companion"
+PLIST="/Library/LaunchAgents/$LABEL.plist"
 
-# 1) Karantinayı kaldır — indirilen binary'ler (python, whisper-cli) Gatekeeper'a
-#    takılmasın. İmzasız MVP için kritik.
+# Konsoldaki (kurulumu yapan) kullanıcı. Yoksa (ör. oturumsuz komut satırı) $USER.
+CUSER="$(/usr/bin/stat -f%Su /dev/console 2>/dev/null)"
+if [ -z "$CUSER" ] || [ "$CUSER" = "root" ] || [ "$CUSER" = "loginwindow" ]; then
+  CUSER="${USER:-}"
+fi
+CUID="$(/usr/bin/id -u "$CUSER" 2>/dev/null || echo "")"
+CHOME="$(/usr/bin/dscl . -read "/Users/$CUSER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+log() { echo "[premierewhisper postinstall] $*"; }
+
+# 1) Eski (v0.1.x, kullanıcıya özel) kurulumdan taşı: modeller, diarization ayarı ve
+#    gelişmiş paket (venv) yeniden indirilmesin. venv mutlak yollar içerdiğinden düzeltilir.
+OLD="$CHOME/Library/Application Support/PremiereWhisper"
+if [ -n "$CHOME" ] && [ -d "$OLD" ]; then
+  log "eski kurulum bulundu: $OLD → taşınıyor"
+  mkdir -p "$BASE/models" "$BASE/diarization"
+  for f in "$OLD"/models/*.bin; do
+    [ -f "$f" ] || continue
+    [ -e "$BASE/models/$(basename "$f")" ] || mv "$f" "$BASE/models/"
+  done
+  if [ -f "$OLD/diarization/config.json" ] && [ ! -e "$BASE/diarization/config.json" ]; then
+    mv "$OLD/diarization/config.json" "$BASE/diarization/config.json"
+  fi
+  if [ -d "$OLD/diarization/venv" ] && [ ! -e "$BASE/diarization/venv" ]; then
+    mv "$OLD/diarization/venv" "$BASE/diarization/venv"
+    V="$BASE/diarization/venv"
+    ln -sfn "$BASE/python/bin/python3" "$V/bin/python3"
+    /usr/bin/grep -rIl "$OLD" "$V/pyvenv.cfg" "$V/bin" 2>/dev/null | while IFS= read -r f; do
+      /usr/bin/sed -i '' "s#$OLD#$BASE#g" "$f"
+    done
+  fi
+  # Geri kalanı (eski kod, python, temp) uygulamanın kendi kopyası → kaldır.
+  rm -rf "$OLD"
+  log "eski kurulum taşındı ve kaldırıldı"
+fi
+
+# 2) Eski kullanıcıya özel LaunchAgent'ı kaldır (aynı label; yoksa iki companion 8765'i kapar).
+OLD_PLIST="$CHOME/Library/LaunchAgents/$LABEL.plist"
+if [ -n "$CHOME" ] && [ -f "$OLD_PLIST" ]; then
+  if [ -n "$CUID" ]; then
+    /bin/launchctl bootout "gui/$CUID" "$OLD_PLIST" 2>/dev/null || true
+  fi
+  rm -f "$OLD_PLIST"
+fi
+
+# 3) Sahiplik: companion models/, temp/, diarization/ (venv, config.json) altına YAZAR
+#    (model indirme, gelişmiş paket kurulumu) → kurulumu yapan kullanıcıya ver.
+if [ -n "$CUSER" ] && [ "$CUSER" != "root" ]; then
+  mkdir -p "$BASE/temp"
+  /usr/sbin/chown -R "$CUSER":staff "$BASE"
+fi
+/usr/sbin/chown root:wheel "$PLIST" 2>/dev/null || true
+chmod 644 "$PLIST" 2>/dev/null || true
+
+# 4) Karantinayı kaldır + çalıştırma izinleri (imzasız MVP için kritik).
 /usr/bin/xattr -dr com.apple.quarantine "$BASE" 2>/dev/null || true
-
-# 2) Çalıştırma izinleri (cp bazı bitleri düşürebilir).
 chmod +x "$BASE/bin/whisper-cli" 2>/dev/null || true
 chmod +x "$BASE/StartCompanion.app/Contents/MacOS/start" 2>/dev/null || true
 chmod -R +x "$BASE/python/bin" 2>/dev/null || true
 
-# 3) LaunchAgent'ı yükle: HEMEN başlat + her oturum açılışında. Best-effort —
-#    başarısız olsa bile bir sonraki oturumda RunAtLoad ile başlar.
-UID_NUM="$(id -u)"
-/bin/launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null || true
-/bin/launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>/dev/null \
-  || /bin/launchctl load -w "$PLIST" 2>/dev/null || true
+# 5) LaunchAgent'ı kullanıcının oturumuna HEMEN yükle (sonraki oturumlarda RunAtLoad).
+if [ -n "$CUID" ] && [ "$CUID" != "0" ]; then
+  /bin/launchctl bootout "gui/$CUID/$LABEL" 2>/dev/null || true
+  /bin/launchctl bootstrap "gui/$CUID" "$PLIST" 2>/dev/null \
+    || /bin/launchctl asuser "$CUID" /bin/launchctl load -w "$PLIST" 2>/dev/null || true
+fi
 
-# 4) Eklentiyi (.ccx) Adobe UXP'ye kur — Creative Cloud çift-tık yolunu (ve onun
-#    -2/-4 hatalarını) tamamen baypas eder. Script kullanıcı olarak çalıştığı için
-#    eklenti kullanıcının kendi Adobe profiline kurulur. Best-effort: Adobe CC yoksa
-#    veya UPIA değişmişse sessizce atla — kullanıcı .ccx'i elle de kurabilir.
+# 6) Eklentiyi (.ccx) kullanıcının Adobe UXP profiline kur (Creative Cloud adımı yok).
+#    UPIA kullanıcı adına çalıştırılır; root olarak çalışsa root profiline kurardı.
 CCX="$BASE/PremiereWhisper.ccx"
 UPIA="/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent"
-if [ -f "$CCX" ] && [ -x "$UPIA" ]; then
-  # Önce eski sürümü kaldır (idempotent yükseltme), sonra kur.
-  "$UPIA" --remove "Premiere Whisper" >/dev/null 2>&1 || true
-  "$UPIA" --install "$CCX" >/dev/null 2>&1 || true
+if [ -f "$CCX" ] && [ -x "$UPIA" ] && [ -n "$CUSER" ] && [ "$CUSER" != "root" ]; then
+  /usr/bin/sudo -u "$CUSER" "$UPIA" --remove "Premiere Whisper" >/dev/null 2>&1 || true
+  /usr/bin/sudo -u "$CUSER" "$UPIA" --install "$CCX" >/dev/null 2>&1 || true
 fi
 
 exit 0

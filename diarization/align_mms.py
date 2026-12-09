@@ -25,6 +25,7 @@ Tek pencere modu:
 Zamanlar her iki modda da MUTLAKTIR (dosyanın başından saniye).
 Hizalanamayan kelimeler için start/end = null → çağıran interpolasyon yapar.
 """
+import os
 import sys
 import json
 import re
@@ -49,10 +50,54 @@ def _null_words(n):
     return [{"start": None, "end": None} for _ in range(n)]
 
 
+def pick_device(torch, wanted):
+    """'auto' → MPS (Apple Silicon) / CUDA / CPU. İstenen hızlandırıcı yoksa CPU."""
+    wanted = (wanted or "auto").strip().lower()
+    mps_ok = bool(getattr(torch.backends, "mps", None)) and torch.backends.mps.is_available()
+    cuda_ok = torch.cuda.is_available()
+    if wanted == "auto":
+        return "mps" if mps_ok else ("cuda" if cuda_ok else "cpu")
+    if (wanted == "mps" and not mps_ok) or (wanted == "cuda" and not cuda_ok):
+        return "cpu"
+    return wanted if wanted in ("cpu", "mps", "cuda") else "cpu"
+
+
+def configured_device(req):
+    """Cihaz: istekteki 'device' > diarization/config.json 'device' > 'auto'."""
+    if req.get("device"):
+        return req["device"]
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"),
+                  "r", encoding="utf-8") as fh:
+            return json.load(fh).get("device") or "auto"
+    except (OSError, ValueError):
+        return "auto"
+
+
+def _emission(ctx, wav):
+    """wav2vec2 emission'ını ctx['device'] üzerinde hesaplar, CPU tensörü döndürür.
+    Hızlandırıcıda hata olursa modeli CPU'ya alır ve (bu ve sonraki pencereler için) CPU'da sürdürür."""
+    torch = ctx["torch"]
+    try:
+        with torch.inference_mode():
+            emission, _ = ctx["model"](wav.to(ctx["device"]))
+        return emission.to("cpu")
+    except Exception as exc:
+        if ctx["device"] == "cpu":
+            raise
+        sys.stderr.write(f"[align] {ctx['device']} üzerinde hata, CPU'ya düşülüyor: {exc}\n")
+        ctx["model"] = ctx["model"].to("cpu")
+        ctx["device"] = "cpu"
+        with torch.inference_mode():
+            emission, _ = ctx["model"](wav)
+        return emission
+
+
 def align_window(ctx, in_words, win_start=None, win_end=None):
     """Bir kelime listesini (opsiyonel [win_start,win_end] penceresinde) hizalar.
     Dönüş: (words_out, error_or_None); words_out girdiyle aynı uzunlukta."""
-    torch, bundle, wav, model, tokenizer, aligner = ctx
+    torch, bundle, wav, model, tokenizer, aligner = (ctx[k] for k in
+                                                     ("torch", "bundle", "wav", "model", "tokenizer", "aligner"))
     norms = [normalize(w) for w in in_words]
     align_idx = [i for i, n in enumerate(norms) if n]
     tokens_in = [norms[i] for i in align_idx]
@@ -72,8 +117,9 @@ def align_window(ctx, in_words, win_start=None, win_end=None):
         offset = a / sr_b
 
     try:
+        emission = _emission(ctx, wav)
+        # forced_align'ın yalnız CPU/CUDA çekirdeği var → MPS'te hesaplanan emission CPU'ya alınır.
         with torch.inference_mode():
-            emission, _ = model(wav)
             token_spans = aligner(emission[0], tokenizer(tokens_in))
         ratio = wav.size(1) / emission.size(1) / sr_b
     except Exception as exc:
@@ -133,7 +179,18 @@ def main():
     except Exception as exc:
         print(json.dumps({"ok": False, "error": f"hizalama hatası: {exc}"}))
         return 1
-    ctx = (torch, bundle, wav, model, tokenizer, aligner)
+
+    # Model (ağır kısım: wav2vec2) hızlandırıcıya taşınır; taşınamazsa CPU.
+    # Ölçüm (Apple Silicon, aynı pencereler): bkz. diarization/README.md "Cihaz / hız".
+    device = pick_device(torch, configured_device(req))
+    if device != "cpu":
+        try:
+            model = model.to(device)
+        except Exception as exc:
+            sys.stderr.write(f"[align] {device} kullanılamadı, CPU'ya düşülüyor: {exc}\n")
+            device = "cpu"
+    ctx = {"torch": torch, "bundle": bundle, "wav": wav, "model": model,
+           "tokenizer": tokenizer, "aligner": aligner, "device": device}
 
     if batch:
         results = []
@@ -141,14 +198,14 @@ def main():
             words = [str(x) for x in (w.get("words") or [])]
             out, err = align_window(ctx, words, w.get("start"), w.get("end"))
             results.append({"ok": True, "words": out} if not err else {"ok": False, "error": err, "words": out})
-        print(json.dumps({"ok": True, "windows": results}))
+        print(json.dumps({"ok": True, "windows": results, "device": ctx["device"]}))
         return 0
 
     out, err = align_window(ctx, in_words, req.get("start"), req.get("end"))
     if err:
         print(json.dumps({"ok": False, "error": err}))
         return 1
-    print(json.dumps({"ok": True, "words": out}))
+    print(json.dumps({"ok": True, "words": out, "device": ctx["device"]}))
     return 0
 
 

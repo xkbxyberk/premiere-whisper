@@ -151,6 +151,7 @@ const state = {
   captionCues: null, // [{ index, start, end, text }] — Create captions çıktısı (düzenlenebilir)
   captionFps: 25, // caption oluşturulurken alınan sekans kare hızı (zaman kodu için)
   alignmentAvailable: false, // wav2vec2 (MMS) hizalama kurulu mu (/health)
+  ffmpegWarning: null, // gelişmiş paket kurulu ama FFmpeg yoksa /health'in uyarısı
   transcriptTiming: null, // son transkripsiyonda kullanılan zamanlama: standard|dtw|wav2vec2
   _timingDefaultApplied: false, // akıllı varsayılan yalnız bir kez uygulanır
 };
@@ -2482,6 +2483,7 @@ async function refreshModels() {
     applyCompanionPaths(data.paths); // GERÇEK kurulum yollarını companion'dan al (sabit ~/PremiereWhisper yerine)
     updateDiarizeUI(data.diarization || {}); // "Konuşmacıları ayır" anahtarını ayarla
     updateTimingDefault(data.alignment || {}); // wav2vec2 kuruluysa varsayılanı ona çek
+    state.ffmpegWarning = (data.ffmpeg && data.ffmpeg.warning) || null; // torchcodec için FFmpeg şart
     updateAdvancedLink(); // "Gelişmiş özellikleri kur" linkini duruma göre göster/gizle
     state.modelCatalog = Array.isArray(data.catalog) ? data.catalog : [];
     const models = Array.isArray(data.models) ? data.models : [];
@@ -2789,6 +2791,7 @@ function showAdvancedWizard() {
 
   // 3) venv KURULU → wav2vec2 hazır
   wrap.appendChild(el("div", "adv-ok", "✓ Hassas zamanlama (wav2vec2) hazır"));
+  if (state.ffmpegWarning) wrap.appendChild(el("div", "model-dl-error", state.ffmpegWarning));
 
   if (diarReady) {
     wrap.appendChild(el("div", "adv-ok", "✓ Konuşmacı ayrımı hazır"));
@@ -2874,7 +2877,7 @@ function pollInstallStatus() {
     if (s && s.done) {
       state._installPolling = false;
       state.install.active = false;
-      setOutput("Gelişmiş paket kuruldu.", "info");
+      setOutput(s.warning ? `Gelişmiş paket kuruldu. ${s.warning}` : "Gelişmiş paket kuruldu.", s.warning ? "warn" : "info");
       await refreshModels(); // /health → availability güncellenir + sihirbaz yenilenir
       return;
     }
@@ -3314,7 +3317,7 @@ async function runTranscribe() {
     state.transcriptTiming = data.aligned ? "wav2vec2" : timing;
     let timingLine;
     if (data.aligned) {
-      timingLine = "Kelime zamanlama: ✓ wav2vec2 forced alignment (<100ms).";
+      timingLine = "Kelime zamanlama: ✓ wav2vec2 forced alignment (<100ms)." + (data.alignWarning ? ` ${data.alignWarning}` : "");
     } else if (data.alignWarning) {
       timingLine = `Kelime zamanlama: ${data.alignWarning}`;
     } else if (timing === "dtw") {

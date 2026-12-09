@@ -76,7 +76,7 @@ fi
 import json, sys
 token, model, path = sys.argv[1], sys.argv[2], sys.argv[3]
 json.dump(
-    {"hfToken": token.strip(), "model": model, "enabled": True, "device": "cpu"},
+    {"hfToken": token.strip(), "model": model, "enabled": True, "device": "auto"},
     open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2,
 )
 print("config.json yazıldı:", path)

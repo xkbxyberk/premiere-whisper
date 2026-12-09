@@ -2,5 +2,5 @@
   "hfToken": "",
   "model": "pyannote/speaker-diarization-community-1",
   "enabled": true,
-  "device": "cpu"
+  "device": "auto"
 }

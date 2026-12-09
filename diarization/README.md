@@ -50,11 +50,35 @@ Panel/companion bunu otomatik çağıracak (server.py entegrasyonu sonraki adım
 
 ## Cihaz / hız
 
-Varsayılan **CPU** (en güvenilir). Apple Silicon'da MPS denemek için `config.json` →
-`"device": "mps"` yapabilirsin (deneysel; bazı işlemler CPU'ya düşebilir).
+Varsayılan **`"auto"`**: Apple Silicon'da MPS (GPU), NVIDIA'da CUDA, ikisi de yoksa CPU.
+Modeli hızlandırıcıya taşımak ya da diarization'ı orada çalıştırmak hata verirse otomatik
+olarak CPU'da bir kez yeniden denenir. Kullanılan cihaz çıktı JSON'unda `"device"` alanındadır.
+
+Ölçüm (Apple Silicon, 12 dk Türkçe toplantı, community-1): CPU **497 sn**, MPS **88 sn**
+(~5,6× hızlı); iki çalıştırmanın konuşmacı ataması zamanın %99,8'inde aynı.
+
+Belirli bir cihazı zorlamak için `config.json` → `"device": "cpu"` / `"mps"` / `"cuda"`.
+
+## FFmpeg (gerekli)
+
+pyannote 4 ve torchaudio sesi **torchcodec** ile okur; torchcodec de FFmpeg'in paylaşımlı
+kütüphanelerini (`libavutil.*.dylib` …) yükler. FFmpeg yoksa diarization ve wav2vec2 hizalama
+`Could not load libtorchcodec` hatasıyla düşer. Kurulum:
+
+```bash
+brew install ffmpeg
+```
+
+torchcodec bu kütüphaneleri yalnızca `/opt/homebrew/opt/ffmpeg/lib` altında arar. Companion,
+Homebrew'ün keg-only kurulumlarını (`ffmpeg-full`, `ffmpeg@N`) ve Intel Homebrew yollarını da
+bulup alt süreçlere `DYLD_FALLBACK_LIBRARY_PATH` ile verir; bu yüzden bunlardan biri de yeterlidir.
+(LaunchAgent `/bin/sh` üzerinden başladığı için SIP `DYLD_*` değişkenlerini siler; değişkeni
+plist'e yazmak işe yaramaz, companion her alt süreç için kendisi ayarlar.) `/health` yanıtındaki
+`ffmpeg` alanı durumu gösterir.
 
 ## Sorun giderme
 
 - "Pipeline yüklenemedi" → token yanlış veya model şartları kabul edilmemiş.
 - torch kurulmuyor → Python sürümü uyumsuz olabilir; setup.sh python@3.12 kurmayı dener.
-- Çok yavaş → CPU normaldir; uzun seslerde sürebilir.
+- Çok yavaş → CPU'da normaldir; `config.json` → `"device": "auto"` olduğundan emin ol.
+- "Could not load libtorchcodec" → FFmpeg kurulu değil: `brew install ffmpeg` (bkz. yukarı).

@@ -77,7 +77,9 @@ def main():
     cfg = load_config()
     token = (cfg.get("hfToken") or "").strip()
     model = cfg.get("model") or "pyannote/speaker-diarization-community-1"
-    device = (cfg.get("device") or "cpu").strip().lower()
+    # "auto" (varsayılan): Apple Silicon'da MPS, NVIDIA'da CUDA, yoksa CPU.
+    # Ölçüm (M-serisi, 12 dk ses, community-1): CPU 497 sn, MPS 88 sn.
+    device = (cfg.get("device") or "auto").strip().lower()
 
     if not token:
         fail("config.json içinde 'hfToken' boş. Kurulumu (setup.sh) çalıştırın.")
@@ -102,15 +104,19 @@ def main():
     if pipeline is None:
         fail(f"Pipeline yüklenemedi (token/model şartlarını kontrol edin): {last_err}")
 
-    # Cihaz: varsayılan CPU (en güvenilir). İstenirse 'mps' denenir.
-    try:
-        if device == "mps" and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-            pipeline.to(torch.device("mps"))
-        elif device == "cuda" and torch.cuda.is_available():
-            pipeline.to(torch.device("cuda"))
-        # aksi halde CPU (varsayılan) — taşıma gerekmez
-    except Exception:
-        pass  # cihaz ayarlanamazsa CPU ile devam
+    # Cihaz seçimi: istenen/otomatik hızlandırıcı varsa ona taşı; olmazsa CPU.
+    mps_ok = bool(getattr(torch.backends, "mps", None)) and torch.backends.mps.is_available()
+    cuda_ok = torch.cuda.is_available()
+    if device == "auto":
+        device = "mps" if mps_ok else ("cuda" if cuda_ok else "cpu")
+    elif (device == "mps" and not mps_ok) or (device == "cuda" and not cuda_ok):
+        device = "cpu"
+    if device != "cpu":
+        try:
+            pipeline.to(torch.device(device))
+        except Exception as exc:
+            sys.stderr.write(f"[diarize] {device} kullanılamadı, CPU'ya düşülüyor: {exc}\n")
+            device = "cpu"
 
     if selftest:
         emit_ok({"message": "pyannote yüklendi, model hazır.", "device": device})
@@ -123,11 +129,20 @@ def main():
     try:
         result = pipeline(wav)
     except Exception as exc:
-        fail(f"Diarization çalıştırılamadı: {exc}")
+        if device == "cpu":
+            fail(f"Diarization çalıştırılamadı: {exc}")
+        # Hızlandırıcıda desteklenmeyen bir işlem vb. → CPU'da bir kez daha dene.
+        sys.stderr.write(f"[diarize] {device} üzerinde hata, CPU ile yeniden deneniyor: {exc}\n")
+        try:
+            pipeline.to(torch.device("cpu"))
+            device = "cpu"
+            result = pipeline(wav)
+        except Exception as exc2:
+            fail(f"Diarization çalıştırılamadı: {exc2}")
 
     turns = extract_turns(result)
     speakers = sorted({t["speaker"] for t in turns})
-    emit_ok({"speakers": len(speakers), "turns": turns})
+    emit_ok({"speakers": len(speakers), "turns": turns, "device": device})
 
 
 if __name__ == "__main__":

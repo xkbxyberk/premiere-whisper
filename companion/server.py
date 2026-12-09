@@ -66,6 +66,62 @@ ALIGN_SCRIPT = os.path.join(DIARIZATION_DIR, "align_mms.py")
 ALIGN_VENV_PYTHON = DIARIZE_VENV_PYTHON  # aynı torch venv (torchaudio MMS_FA)
 ALIGN_TIMEOUT_SECONDS = 1800
 
+# torchcodec (pyannote 4 / torchaudio ses okuma) FFmpeg'in paylaşımlı kütüphanelerini
+# @rpath ile arar ve yalnız /opt/homebrew/opt/ffmpeg/lib'e bakar. Homebrew'ün keg-only
+# 'ffmpeg-full' (ve ffmpeg@N) kurulumları orada değildir → "Could not load libtorchcodec".
+# Bulunan FFmpeg lib klasörlerini torch süreçlerine DYLD_FALLBACK_LIBRARY_PATH ile veririz.
+# (LaunchAgent'ta /bin/sh SIP nedeniyle DYLD_* değişkenlerini sildiği için burada ayarlanır.)
+_FFMPEG_LIB_CANDIDATES = [
+    "/opt/homebrew/opt/ffmpeg/lib", "/opt/homebrew/opt/ffmpeg-full/lib",
+    *[f"/opt/homebrew/opt/ffmpeg@{v}/lib" for v in range(9, 3, -1)],
+    "/usr/local/opt/ffmpeg/lib", "/usr/local/opt/ffmpeg-full/lib",
+]
+
+
+FFMPEG_MISSING_WARNING = (
+    "FFmpeg bulunamadı: konuşmacı ayrımı ve wav2vec2 hizalama ses okumak için FFmpeg "
+    "kütüphanelerine ihtiyaç duyar (aksi halde 'Could not load libtorchcodec'). "
+    "Kurmak için Terminal'de: brew install ffmpeg"
+)
+
+
+def ffmpeg_lib_dirs():
+    """macOS: içinde libavutil*.dylib bulunan bilinen FFmpeg lib klasörleri (öncelik sırasıyla)."""
+    found = []
+    for d in _FFMPEG_LIB_CANDIDATES:
+        try:
+            if any(n.startswith("libavutil") and n.endswith(".dylib") for n in os.listdir(d)):
+                found.append(d)
+        except OSError:
+            continue
+    return found
+
+
+def ffmpeg_status():
+    """(available, lib_dirs). macOS dışında sistem kütüphane yolu kullanılır; ffmpeg PATH'teyse var say."""
+    if sys.platform == "darwin":
+        libs = ffmpeg_lib_dirs()
+        return bool(libs), libs
+    return bool(shutil.which("ffmpeg")), []
+
+
+def torch_subprocess_env():
+    """diarize.py / align_mms.py için ortam: mevcut ortam + bulunan FFmpeg lib klasörleri."""
+    env = dict(os.environ)
+    if sys.platform == "darwin":
+        libs = ffmpeg_lib_dirs()
+        if libs:
+            prev = env.get("DYLD_FALLBACK_LIBRARY_PATH")
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(libs + ([prev] if prev else []))
+    return env
+
+
+def with_ffmpeg_hint(err):
+    """torchcodec/FFmpeg yükleme hatasına, FFmpeg gerçekten yoksa kurulum önerisini ekler."""
+    if err and "torchcodec" in str(err).lower() and not ffmpeg_status()[0]:
+        return f"{err}\n{FFMPEG_MISSING_WARNING}"
+    return err
+
 # whisper bittikten sonra çıktıların yazılacağı temel yol (UZANTISIZ).
 # "-of <yol>" + "-osrt" -> <yol>.srt ; "-ojf" -> <yol>.json (kelime düzeyli full JSON).
 OUTPUT_BASE = os.path.join(TEMP_DIR, "transcript")
@@ -237,7 +293,9 @@ def download_status():
 # (kurulumda paketle gelen 3.12). Uzun sürer (GB'larca) → arka plan + faz raporu.
 
 _install_lock = threading.Lock()
-_install_state = {"active": False, "phase": None, "log": "", "done": False, "error": None, "started": 0}
+_install_state = {
+    "active": False, "phase": None, "log": "", "done": False, "error": None, "warning": None, "started": 0,
+}
 
 
 def _install_advanced_worker():
@@ -265,8 +323,10 @@ def _install_advanced_worker():
         run([venv_py, "-m", "pip", "install", "torch", "torchaudio"], "torch + torchaudio indiriliyor (büyük, sabırlı olun)")
         run([venv_py, "-m", "pip", "install", "pyannote.audio"], "pyannote.audio kuruluyor")
         run([venv_py, "-c", "import torch, torchaudio, pyannote.audio"], "doğrulanıyor")
+        # Paketler kuruldu ama FFmpeg yoksa diarization/hizalama ilk kullanımda düşer → şimdi söyle.
+        warning = None if ffmpeg_status()[0] else FFMPEG_MISSING_WARNING
         with _install_lock:
-            _install_state.update({"active": False, "done": True, "phase": "tamam"})
+            _install_state.update({"active": False, "done": True, "phase": "tamam", "warning": warning})
     except Exception as exc:
         with _install_lock:
             _install_state.update({"active": False, "error": str(exc)})
@@ -284,7 +344,8 @@ def start_advanced_install():
         pass
     with _install_lock:
         _install_state.update(
-            {"active": True, "phase": "başlıyor", "log": "", "done": False, "error": None, "started": time.time()}
+            {"active": True, "phase": "başlıyor", "log": "", "done": False, "error": None, "warning": None,
+             "started": time.time()}
         )
     threading.Thread(target=_install_advanced_worker, daemon=True).start()
     return 202, {"ok": True}
@@ -306,7 +367,7 @@ def set_hf_token(token):
         "hfToken": token,
         "model": "pyannote/speaker-diarization-community-1",
         "enabled": True,
-        "device": "cpu",
+        "device": "auto",  # MPS/CUDA varsa onu, yoksa CPU (diarize.py)
     }
     try:
         os.makedirs(DIARIZATION_DIR, exist_ok=True)
@@ -335,7 +396,7 @@ def align_words(params):
         return 400, {"ok": False, "error": f"hizalama kullanılamıyor: {reason}"}
     aligned, err = run_alignment(audio, [str(w) for w in words], params.get("start"), params.get("end"))
     if err:
-        return 500, {"ok": False, "error": err}
+        return 500, {"ok": False, "error": with_ffmpeg_hint(err)}
     return 200, {"ok": True, "aligned": aligned}
 
 
@@ -459,90 +520,150 @@ def _speaker_for_time(turns, t):
 
 def whisper_json_to_adobe_transcript(whisper_data, turns=None):
     """
-    whisper full JSON'unu Adobe Transcript spec'ine çevirir.
-    turns verilirse (pyannote diarization), her kelimeye konuşmacı atanır ve segmentler
-    konuşmacıya göre bölünür → çoklu 'Konuşmacı 1/2/...'. turns yoksa tek konuşmacı.
+    whisper full JSON'unu Adobe Transcript spec'ine çevirir (whisper segmenti başına bir segment,
+    tek konuşmacı). turns verilirse sonuç assign_speakers() ile konuşmacılara bölünür.
+
+    NOT: Diarization + wav2vec2 birlikteyken run_transcription bu fonksiyonu turns OLMADAN çağırır,
+    önce hizalar, SONRA assign_speakers'ı uygular — konuşmacı ataması kaba whisper zamanlarıyla
+    değil hizalanmış kelime zamanlarıyla yapılsın diye.
     """
     lang_short = (whisper_data.get("result", {}) or {}).get("language", "") or ""
     adobe_lang = WHISPER_LANG_TO_ADOBE.get(lang_short.lower(), "??-??")
-
-    # Konuşmacı etiketi -> (uuid). İlk görülme sırasına göre numaralandırılır.
-    label_to_id = {}
-    label_order = []
-
-    def speaker_id_for(label):
-        if label not in label_to_id:
-            label_to_id[label] = str(uuid.uuid4())
-            label_order.append(label)
-        return label_to_id[label]
-
-    use_diar = bool(turns)
+    sid = str(uuid.uuid4())
     segments = []
 
     for seg in whisper_data.get("transcription", []) or []:
         words = _group_tokens_to_words(seg.get("tokens", []) or [])
         if not words:
             continue
+        # Segment zamanını kelimelerden türet (DTW ile tutarlı).
+        seg_start = words[0]["start"]
+        seg_end = words[-1]["start"] + words[-1]["duration"]
+        segments.append({
+            "duration": round(max(0.0, seg_end - seg_start), 3),
+            "language": adobe_lang,
+            "speaker": sid,
+            "start": round(seg_start, 3),
+            "words": words,
+        })
 
-        if use_diar:
-            # Her kelimeye konuşmacı ata (zaman ortası → kapsayan/yakın turn).
-            labels = []
-            for w in words:
-                mid = w["start"] + w["duration"] / 2.0
-                labels.append(_speaker_for_time(turns, mid) or "SPEAKER_00")
-            # YUMUŞATMA: tek-kelimelik izole konuşmacı geçişlerini komşuya çevir
-            # (A-B-A → A-A-A). pyannote'un erken/kısa hatalı geçişlerini azaltır.
-            for i in range(1, len(labels) - 1):
-                if labels[i] != labels[i - 1] and labels[i - 1] == labels[i + 1]:
-                    labels[i] = labels[i - 1]
-            # Ardışık aynı konuşmacıyı tek alt-segmentte topla.
-            runs = []  # [(label, [words])]
-            for w, label in zip(words, labels):
-                if runs and runs[-1][0] == label:
-                    runs[-1][1].append(w)
-                else:
-                    runs.append((label, [w]))
-            for label, ws in runs:
-                seg_start = ws[0]["start"]
-                seg_end = ws[-1]["start"] + ws[-1]["duration"]
-                segments.append({
-                    "duration": round(max(0.0, seg_end - seg_start), 3),
-                    "language": adobe_lang,
-                    "speaker": speaker_id_for(label),
-                    "start": round(seg_start, 3),
-                    "words": ws,
-                })
-        else:
-            # Segment zamanını kelimelerden türet (DTW ile tutarlı); kelime yoksa offsets'e düş.
-            offs = seg.get("offsets", {})
-            seg_start = words[0]["start"] if words else _ms_to_sec(offs.get("from", 0))
-            seg_end = (
-                words[-1]["start"] + words[-1]["duration"]
-                if words else _ms_to_sec(offs.get("to", 0))
-            )
-            segments.append({
-                "duration": round(max(0.0, seg_end - seg_start), 3),
-                "language": adobe_lang,
-                "speaker": speaker_id_for("__single__"),
-                "start": round(seg_start, 3),
-                "words": words,
-            })
-
-    # speakers[]: diarization'da ilk görülme sırasına göre "Konuşmacı 1..N"; tekse "Konuşmacı 1".
-    if use_diar:
-        speakers = [
-            {"id": label_to_id[lbl], "name": f"Konuşmacı {i + 1}"}
-            for i, lbl in enumerate(label_order)
-        ]
-    else:
-        sid = label_to_id.get("__single__") or str(uuid.uuid4())
-        speakers = [{"id": sid, "name": "Konuşmacı 1"}]
-
-    return {
+    transcript = {
         "language": adobe_lang,
         "segments": segments,
-        "speakers": speakers,
+        "speakers": [{"id": sid, "name": "Konuşmacı 1"}],
     }
+    if turns:
+        assign_speakers(transcript, turns)
+    return transcript
+
+
+# Noktalama gelmeyen uzun akışlarda "cümle" birden çok konuşmacıyı yutmasın: bundan uzun bir
+# cümle, whisper segment sınırlarından parçalanıp her parça ayrı atanır.
+MAX_SENTENCE_SECONDS = 20.0
+
+
+def _sentence_units(flat):
+    """flat = [(seg_index, word)] → cümle birimleri: [[flat indeksleri], ...].
+    Cümle, eos (., !, ?, …) ile biten kelimede kapanır; çok uzun cümle segment sınırında bölünür."""
+    sentences = []
+    cur = []
+    for i, (_, w) in enumerate(flat):
+        cur.append(i)
+        if w.get("eos"):
+            sentences.append(cur)
+            cur = []
+    if cur:
+        sentences.append(cur)
+
+    units = []
+    for sent in sentences:
+        first = flat[sent[0]][1]
+        last = flat[sent[-1]][1]
+        if (last["start"] + last["duration"]) - first["start"] <= MAX_SENTENCE_SECONDS:
+            units.append(sent)
+            continue
+        part = []
+        for i in sent:
+            if part and flat[i][0] != flat[part[-1]][0]:
+                units.append(part)
+                part = []
+            part.append(i)
+        if part:
+            units.append(part)
+    return units
+
+
+def _unit_speaker(words, turns):
+    """Bir cümlenin konuşmacısı: kelime süreleriyle en çok örtüşen turn'ün konuşmacısı.
+    Hiç örtüşme yoksa (ör. sıfır süreli kelimeler) cümle ortasına en yakın turn."""
+    u_start = min(w["start"] for w in words)
+    u_end = max(w["start"] + w["duration"] for w in words)
+    near = [t for t in turns if t["end"] > u_start and t["start"] < u_end]
+    overlap = {}
+    for w in words:
+        ws = w["start"]
+        we = ws + w["duration"]
+        for t in near:
+            ov = min(we, t["end"]) - max(ws, t["start"])
+            if ov > 0:
+                overlap[t["speaker"]] = overlap.get(t["speaker"], 0.0) + ov
+    if overlap:
+        return max(overlap.items(), key=lambda kv: kv[1])[0]
+    return _speaker_for_time(turns, (u_start + u_end) / 2.0)
+
+
+def assign_speakers(transcript, turns):
+    """
+    pyannote turn'lerini transkripte CÜMLE BAZINDA atar (yerinde).
+    Her cümle, kelime süreleriyle en çok örtüştüğü konuşmacıya gider; segmentler yalnız
+    konuşmacının değiştiği cümle sınırlarında bölünür → cümleler ortadan kırılmaz.
+    speakers[] ilk görülme sırasına göre "Konuşmacı 1..N" olarak yeniden kurulur.
+    """
+    turns = [t for t in (turns or []) if t.get("end", 0) > t.get("start", 0)]
+    segments = transcript.get("segments") or []
+    if not turns or not segments:
+        return transcript
+
+    flat = [(si, w) for si, seg in enumerate(segments) for w in (seg.get("words") or [])]
+    labels = [None] * len(flat)
+    for unit in _sentence_units(flat):
+        label = _unit_speaker([flat[i][1] for i in unit], turns) or "SPEAKER_00"
+        for i in unit:
+            labels[i] = label
+
+    label_to_id = {}
+    label_order = []
+    new_segments = []
+    k = 0
+    for seg in segments:
+        ws = seg.get("words") or []
+        runs = []  # [(label, [words])]
+        for w in ws:
+            label = labels[k]
+            k += 1
+            if runs and runs[-1][0] == label:
+                runs[-1][1].append(w)
+            else:
+                runs.append((label, [w]))
+        for label, rws in runs:
+            if label not in label_to_id:
+                label_to_id[label] = str(uuid.uuid4())
+                label_order.append(label)
+            seg_start = rws[0]["start"]
+            seg_end = max(w["start"] + w["duration"] for w in rws)
+            new_segments.append({
+                "duration": round(max(0.0, seg_end - seg_start), 3),
+                "language": seg.get("language"),
+                "speaker": label_to_id[label],
+                "start": round(seg_start, 3),
+                "words": rws,
+            })
+
+    transcript["segments"] = new_segments
+    transcript["speakers"] = [
+        {"id": label_to_id[lbl], "name": f"Konuşmacı {i + 1}"} for i, lbl in enumerate(label_order)
+    ]
+    return transcript
 
 
 # ----------------------------------------------------------------------------
@@ -575,6 +696,7 @@ def run_diarization(wav_path):
             [DIARIZE_VENV_PYTHON, DIARIZE_SCRIPT, wav_path],
             capture_output=True,
             text=True,
+            env=torch_subprocess_env(),
             timeout=DIARIZE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
@@ -613,18 +735,9 @@ def alignment_status():
     return True, "hazır"
 
 
-def run_alignment(wav_path, words, win_start=None, win_end=None):
-    """
-    align_mms.py'yi (izole venv) çağırır; her kelime için {start,end} döndürür.
-    win_start/win_end verilirse YALNIZ o ses penceresini hizalar (yerel, hızlı; düzenleme sonrası).
-    Dönüş: (aligned_list_or_None, error_or_None). aligned_list girdiyle AYNI uzunlukta;
-    hizalanamayan kelimeler için {"start": None, "end": None}.
-    """
+def _run_align_script(payload):
+    """align_mms.py'yi (izole venv) verilen girdiyle çalıştırır. Dönüş: (data_dict, error_or_None)."""
     req_path = OUTPUT_BASE + "_align_in.json"
-    payload = {"wav": wav_path, "words": words}
-    if isinstance(win_start, (int, float)) and isinstance(win_end, (int, float)):
-        payload["start"] = win_start
-        payload["end"] = win_end
     try:
         with open(req_path, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False)
@@ -635,6 +748,7 @@ def run_alignment(wav_path, words, win_start=None, win_end=None):
             [ALIGN_VENV_PYTHON, ALIGN_SCRIPT, req_path],
             capture_output=True,
             text=True,
+            env=torch_subprocess_env(),
             timeout=ALIGN_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
@@ -658,65 +772,148 @@ def run_alignment(wav_path, words, win_start=None, win_end=None):
         return None, f"align çıktısı çözümlenemedi: {exc}"
     if not data.get("ok"):
         return None, data.get("error", "bilinmeyen align hatası")
+    return data, None
+
+
+def run_alignment(wav_path, words, win_start=None, win_end=None):
+    """
+    align_mms.py'yi (izole venv) çağırır; her kelime için {start,end} döndürür.
+    win_start/win_end verilirse YALNIZ o ses penceresini hizalar (yerel, hızlı; düzenleme sonrası).
+    Dönüş: (aligned_list_or_None, error_or_None). aligned_list girdiyle AYNI uzunlukta;
+    hizalanamayan kelimeler için {"start": None, "end": None}.
+    """
+    payload = {"wav": wav_path, "words": words}
+    if isinstance(win_start, (int, float)) and isinstance(win_end, (int, float)):
+        payload["start"] = win_start
+        payload["end"] = win_end
+    data, err = _run_align_script(payload)
+    if err:
+        return None, err
     return data.get("words", []), None
+
+
+def run_alignment_windows(wav_path, windows):
+    """
+    Birden çok pencereyi TEK align_mms.py çağrısında hizalar (model/ses bir kez yüklenir).
+    windows: [{"start", "end", "words": [str, ...]}, ...]
+    Dönüş: (results_or_None, error_or_None); results[i] = {"ok", "words", ["error"]}.
+    """
+    data, err = _run_align_script({"wav": wav_path, "windows": windows})
+    if err:
+        return None, err
+    results = data.get("windows")
+    if not isinstance(results, list) or len(results) != len(windows):
+        return None, "hizalama sonucu pencere sayısı uyuşmuyor"
+    return results, None
+
+
+# Segment bazlı hizalamada whisper segment sınırlarının iki yanına eklenen pay (sn).
+# whisper'ın segment zamanları genelde birkaç yüz ms içinde doğru; pay, kelimenin pencere
+# dışına taşmasını önler ama komşu segmentin sesini fazla içeri almaz.
+ALIGN_WINDOW_PAD = 0.5
+
+
+def _fill_nulls(aligned):
+    """Hizalanamayan (null) kelimeleri aynı liste içindeki komşulardan doldurur (yerinde)."""
+    n = len(aligned)
+    for i, a in enumerate(aligned):
+        if a.get("start") is not None and a.get("end") is not None:
+            continue
+        prev_end = next((aligned[j]["end"] for j in range(i - 1, -1, -1)
+                         if aligned[j].get("end") is not None), None)
+        next_start = next((aligned[j]["start"] for j in range(i + 1, n)
+                           if aligned[j].get("start") is not None), None)
+        s = prev_end if prev_end is not None else next_start
+        if s is None:
+            return False  # listede hiç hizalı kelime yok
+        e = next_start if next_start is not None else s
+        aligned[i] = {"start": round(s, 3), "end": round(max(e, s), 3)}
+    return True
 
 
 def apply_alignment(transcript, wav_path):
     """
     Transkriptteki kelime zaman damgalarını wav2vec2 forced alignment ile DEĞİŞTİRİR.
-    Hizalanamayan kelimeleri komşulardan interpolasyonla doldurur; segment start/duration'ı
-    kelimelerden yeniden hesaplar. Dönüş: (ok, error_or_None) — transcript yerinde güncellenir.
+
+    SEGMENT BAZLI: her whisper segmenti kendi ses penceresinde ([ilk kelime − 0,5 sn,
+    son kelime + 0,5 sn]) hizalanır. Tüm kaydı tek parça hizalamak, uzun seslerde tek bir
+    eşleşmeyen bölümün (tekrar, gürültü, transkript hatası) sonraki her şeyi sürüklemesine
+    yol açıyordu (12 dk Türkçe kayıtta 54–79 sn kayma). Pencereler tek alt süreçte işlenir.
+
+    Hizalanamayan kelimeler segment içi komşulardan doldurulur; hiç hizalanamayan segment
+    whisper zamanlarını korur. Segment start/duration kelimelerden yeniden hesaplanır.
+    Dönüş: (ok, error_or_note) — transcript yerinde güncellenir. ok=True iken ikinci değer,
+    hizalanamayan segment varsa kısa bir nottur (yoksa None).
     """
-    segments = transcript.get("segments") or []
-    flat = []  # (seg, word) sırayla
-    for seg in segments:
-        for w in seg.get("words") or []:
-            flat.append((seg, w))
-    if not flat:
+    segments = [seg for seg in (transcript.get("segments") or []) if seg.get("words")]
+    if not segments:
         return False, "hizalanacak kelime yok"
 
-    texts = [w.get("text", "") for _, w in flat]
-    aligned, err = run_alignment(wav_path, texts)
+    windows = []
+    for seg in segments:
+        ws = seg["words"]
+        seg_start = float(ws[0]["start"])
+        seg_end = max(float(w["start"]) + float(w["duration"]) for w in ws)
+        windows.append({
+            "start": round(max(0.0, seg_start - ALIGN_WINDOW_PAD), 3),
+            "end": round(seg_end + ALIGN_WINDOW_PAD, 3),
+            "words": [w.get("text", "") for w in ws],
+        })
+
+    results, err = run_alignment_windows(wav_path, windows)
     if err:
         return False, err
-    if len(aligned) != len(flat):
-        return False, "hizalama sonucu kelime sayısı uyuşmuyor"
 
-    # Hizalanamayan (null) kelimeleri komşulardan doldur.
-    n = len(aligned)
-    for i, a in enumerate(aligned):
-        if a.get("start") is None or a.get("end") is None:
-            prev_end = None
-            for j in range(i - 1, -1, -1):
-                if aligned[j].get("end") is not None:
-                    prev_end = aligned[j]["end"]
-                    break
-            next_start = None
-            for j in range(i + 1, n):
-                if aligned[j].get("start") is not None:
-                    next_start = aligned[j]["start"]
-                    break
-            s = prev_end if prev_end is not None else (next_start if next_start is not None else 0.0)
-            e = next_start if next_start is not None else s
-            aligned[i] = {"start": round(s, 3), "end": round(max(e, s), 3)}
+    failed = 0
+    first_err = None
+    for seg, res in zip(segments, results):
+        ws = seg["words"]
+        aligned = res.get("words") or []
+        if not res.get("ok") or len(aligned) != len(ws) or not _fill_nulls(aligned):
+            failed += 1
+            first_err = first_err or res.get("error") or "kelime sayısı uyuşmuyor"
+            continue  # bu segment whisper zamanlarını korur
+        for w, a in zip(ws, aligned):
+            s = float(a["start"])
+            e = float(a["end"])
+            w["start"] = round(s, 3)
+            w["duration"] = round(max(0.0, e - s), 3)
 
-    # Kelime start/duration'ı yaz.
-    for (seg, w), a in zip(flat, aligned):
-        s = float(a["start"])
-        e = float(a["end"])
-        w["start"] = round(s, 3)
-        w["duration"] = round(max(0.0, e - s), 3)
+    if failed == len(segments):
+        return False, first_err
 
-    # Segment start/duration'ı kelimelerden yeniden hesapla.
+    # Pencereler ±pay nedeniyle örtüşebilir: komşu segmentlerin kelimeleri çakışmasın.
+    prev = None
+    for seg in segments:
+        for w in seg["words"]:
+            if prev is not None:
+                prev_end = prev["start"] + prev["duration"]
+                if w["start"] < prev_end:
+                    # Öncekini kısalt; yine de geride kalıyorsa bu kelimeyi ileri it.
+                    prev["duration"] = round(max(0.0, w["start"] - prev["start"]), 3)
+                    if w["start"] < prev["start"]:
+                        end = w["start"] + w["duration"]
+                        w["start"] = prev["start"]
+                        w["duration"] = round(max(0.0, end - w["start"]), 3)
+            prev = w
+
+    _recompute_segment_times(segments)
+    note = None
+    if failed:
+        note = f"{failed}/{len(segments)} segment hizalanamadı, whisper zamanı korundu ({first_err})"
+    return True, note
+
+
+def _recompute_segment_times(segments):
+    """Segment start/duration'ı kelimelerden yeniden hesaplar (yerinde)."""
     for seg in segments:
         ws = seg.get("words") or []
         if not ws:
             continue
         seg_start = ws[0]["start"]
-        seg_end = ws[-1]["start"] + ws[-1]["duration"]
+        seg_end = max(w["start"] + w["duration"] for w in ws)
         seg["start"] = round(seg_start, 3)
         seg["duration"] = round(max(0.0, seg_end - seg_start), 3)
-    return True, None
 
 
 # ----------------------------------------------------------------------------
@@ -780,11 +977,15 @@ def run_transcription(params):
     #      -ml  N          maksimum segment uzunluğu (karakter) — kısa, caption-dostu satırlar
     #      -sow            kelimeden böl (token yerine) — satırlar kelime ortasından kırılmaz
     #      -ojf            kelime/segment düzeyli FULL JSON üret (-> <yol>.json)
+    #      -mc 0           önceki metni bağlam (prompt) olarak VERME. Aksi halde large-v3 uzun
+    #                      kayıtlarda bir cümleye kilitlenip onu sona kadar tekrarlayabiliyor
+    #                      (12 dk Türkçe toplantı: 06:40'tan sonra hep aynı cümle; -mc 0 ile temiz).
     cmd = [
         WHISPER_BIN,
         "-m", model_path,
         "-f", audio_path,
         "-l", str(language),
+        "-mc", "0",
         "-osrt",
         "-ojf",
         "-of", OUTPUT_BASE,
@@ -854,7 +1055,7 @@ def run_transcription(params):
             turns, derr = run_diarization(audio_path)
             if derr:
                 turns = None
-                diarize_warning = f"Diarization başarısız (tek konuşmacıya düşüldü): {derr}"
+                diarize_warning = f"Diarization başarısız (tek konuşmacıya düşüldü): {with_ffmpeg_hint(derr)}"
             else:
                 diarized = True
 
@@ -867,8 +1068,8 @@ def run_transcription(params):
         if os.path.isfile(OUTPUT_WHISPER_JSON):
             with open(OUTPUT_WHISPER_JSON, "r", encoding="utf-8") as fh:
                 whisper_data = json.load(fh)
-            transcript = whisper_json_to_adobe_transcript(whisper_data, turns=turns)
-            speaker_count = len(transcript.get("speakers", []))
+            # Konuşmacılar burada DEĞİL, hizalamadan sonra atanır (bkz. 11.6).
+            transcript = whisper_json_to_adobe_transcript(whisper_data)
             transcript_path = OUTPUT_TRANSCRIPT_JSON
     except (OSError, ValueError) as exc:
         # Transcript dönüşümü başarısız olsa bile SRT'yi döndürmeye devam et.
@@ -888,8 +1089,16 @@ def run_transcription(params):
             ok2, aerr = apply_alignment(transcript, audio_path)
             if ok2:
                 aligned_applied = True
+                if aerr:  # kısmi: bazı segmentler whisper zamanını korudu
+                    align_warning = f"Hizalama kısmi: {aerr}"
             else:
-                align_warning = f"Hizalama başarısız (whisper zamanlaması korundu): {aerr}"
+                align_warning = f"Hizalama başarısız (whisper zamanlaması korundu): {with_ffmpeg_hint(aerr)}"
+
+    # 11.6) Konuşmacı ataması — hizalamadan SONRA (varsa kesin kelime zamanlarıyla), cümle bazında.
+    if transcript is not None:
+        if turns:
+            assign_speakers(transcript, turns)
+        speaker_count = len(transcript.get("speakers", []))
 
     # Transcript'i (hizalanmış olabilir) diske yaz.
     if transcript is not None:
@@ -964,6 +1173,7 @@ class CompanionHandler(BaseHTTPRequestHandler):
         if route == "/health":
             diar_ok, diar_reason = diarization_status()
             align_ok, align_reason = alignment_status()
+            ff_ok, ff_libs = ffmpeg_status()
             self._send_json(200, {
                 "status": "ok",
                 "models": list_models(),
@@ -971,6 +1181,13 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 "whisper": WHISPER_BIN or "(bulunamadı)",
                 "diarization": {"available": diar_ok, "reason": diar_reason},
                 "alignment": {"available": align_ok, "reason": align_reason},
+                # Diarization/hizalama (torchcodec) FFmpeg kütüphanelerine muhtaç. Gelişmiş paket
+                # kuruluyken FFmpeg yoksa panel bu uyarıyı gösterir.
+                "ffmpeg": {
+                    "available": ff_ok,
+                    "libDirs": ff_libs,
+                    "warning": None if (ff_ok or not align_ok) else FFMPEG_MISSING_WARNING,
+                },
                 # Panelin SABİT yola ('~/PremiereWhisper') bağımlı kalmaması için companion
                 # kendi kurulum konumunu bildirir; panel bu yolları /health'ten okur. Böylece
                 # kurucu nereye kurarsa kursun (örn. ~/Library/Application Support/…) panel uyumlanır.
